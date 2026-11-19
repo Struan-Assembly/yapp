@@ -1,0 +1,5 @@
+# Settings window as it opens: window chrome, title bar zone and material.
+waitfor Shortcut
+wait 1500
+shot settings
+tree

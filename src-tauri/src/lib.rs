@@ -88,6 +88,31 @@ fn platform() -> &'static str {
     std::env::consts::OS
 }
 
+/// The system material behind the settings page: "vibrancy" on macOS, "mica" on
+/// Windows 11, "none" on Windows 10, where the page paints a solid background.
+#[tauri::command]
+fn window_material() -> &'static str {
+    #[cfg(target_os = "macos")]
+    return "vibrancy";
+    #[cfg(windows)]
+    return if windows_build() >= 22000 { "mica" } else { "none" };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    return "none";
+}
+
+/// The Windows build number. RtlGetVersion reports the real version whatever
+/// the app manifest says.
+#[cfg(windows)]
+fn windows_build() -> u32 {
+    use windows::Wdk::System::SystemServices::RtlGetVersion;
+    use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+    let mut info = OSVERSIONINFOW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    if unsafe { RtlGetVersion(&mut info) }.is_ok() { info.dwBuildNumber } else { 0 }
+}
+
 pub fn show_settings(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -166,6 +191,7 @@ pub fn run() {
             request_accessibility,
             set_shortcut_capture,
             platform,
+            window_material,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Yapp");

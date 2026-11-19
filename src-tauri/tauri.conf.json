@@ -23,7 +23,12 @@
         "visible": false,
         "center": true,
         "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "hiddenTitle": true,
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["sidebar", "mica"],
+          "state": "followsWindowActiveState"
+        }
       },
       {
         "label": "overlay",

@@ -1,10 +1,15 @@
 :root {
-  --bg: #f6f5f1;
+  /* The settings page is transparent over the window material (macOS
+     vibrancy, Windows 11 Mica). --bg-solid is used until the material is
+     known and where there is none. Cards use --surface over it. */
+  --bg: var(--bg-solid);
+  --bg-solid: #f6f5f1;
   --surface: #ffffff;
+  --well: rgba(20, 24, 26, 0.06);
   --ink: #14181a;
   --muted: #5b6468;
   --faint: #8a9397;
-  --line: #e3e1da;
+  --line: rgba(20, 24, 26, 0.1);
   --teal: #13505a;
   --teal-ink: #0f3d45;
   --teal-wash: #e3eeee;
@@ -15,18 +20,20 @@
   --key-edge: #cfccc3;
   --focus: #ff5a4e;
   --radius: 12px;
+  --titlebar: 32px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0e1416;
-    --surface: #162024;
+    --bg-solid: #0e1416;
+    --surface: rgba(30, 42, 46, 0.78);
+    --well: rgba(255, 255, 255, 0.07);
     --ink: #eef0ee;
     --muted: #a3aeb1;
     --faint: #6f7b7f;
-    --line: #243136;
+    --line: rgba(255, 255, 255, 0.1);
     --teal: #3f8c97;
     --teal-ink: #9fd3d9;
     --teal-wash: #16343a;
@@ -37,6 +44,26 @@
     --key-edge: #33454b;
     color-scheme: dark;
   }
+}
+
+:root[data-material="vibrancy"],
+:root[data-material="mica"] {
+  --bg: transparent;
+}
+
+/* Windows 10 has no Mica: match the default system title bar instead. */
+:root[data-material="none"] {
+  --bg-solid: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-material="none"] {
+    --bg-solid: #202020;
+  }
+}
+
+/* Windows draws its own title bar above the page. */
+:root[data-platform="windows"] {
+  --titlebar: 0px;
 }
 
 * {
@@ -71,17 +98,25 @@ select {
 
 /* Settings window ------------------------------------------------------- */
 
+/* macOS title bar zone: the traffic lights sit in it, the page scrolls below
+   it so nothing passes under or beside them. */
 .titlebar {
   position: fixed;
   inset: 0 0 auto 0;
-  height: 36px;
+  height: var(--titlebar);
   z-index: 10;
+}
+
+.scroll {
+  position: fixed;
+  inset: var(--titlebar) 0 0 0;
+  overflow-y: auto;
 }
 
 .page {
   max-width: 600px;
   margin: 0 auto;
-  padding: 52px 28px 32px;
+  padding: 16px 28px 32px;
   display: flex;
   flex-direction: column;
   gap: 22px;
@@ -278,7 +313,7 @@ select {
   display: inline-flex;
   padding: 3px;
   border-radius: 10px;
-  background: var(--bg);
+  background: var(--well);
   border: 1px solid var(--line);
   flex: none;
 }

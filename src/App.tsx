@@ -88,161 +88,163 @@ export function App() {
   return (
     <>
       <div className="titlebar" data-tauri-drag-region />
-      <main className="page">
-        <header className="masthead" data-tauri-drag-region>
-          <AppTile size={38} />
-          <span className="wordmark">
-            <Wordmark height={24} />
-          </span>
-          <span className={`status ${statusClass}`}>
-            <span className="dot" />
-            {statusText}
-          </span>
-        </header>
+      <div className="scroll">
+        <main className="page">
+          <header className="masthead" data-tauri-drag-region>
+            <AppTile size={38} />
+            <span className="wordmark">
+              <Wordmark height={24} />
+            </span>
+            <span className={`status ${statusClass}`}>
+              <span className="dot" />
+              {statusText}
+            </span>
+          </header>
 
-        {error && (
-          <div className="banner" role="alert">
-            <p>{error}</p>
-            <button onClick={() => setError(null)}>Dismiss</button>
-          </div>
-        )}
+          {error && (
+            <div className="banner" role="alert">
+              <p>{error}</p>
+              <button onClick={() => setError(null)}>Dismiss</button>
+            </div>
+          )}
 
-        {!setupDone && (
-          <section className="group">
-            <h2>Get started</h2>
-            <div className="card">
-              <ModelStep model={model} />
-              {perms.needsAccessibility && (
-                <div className={`step ${perms.accessibility ? "done" : ""}`}>
-                  <span className="num">{perms.accessibility ? "✓" : "2"}</span>
-                  <div className="text">
-                    <div className="title">Allow Accessibility</div>
-                    <div className="hint">
-                      Lets Yapp hear your shortcut in any app and paste the text where your cursor is.
+          {!setupDone && (
+            <section className="group">
+              <h2>Get started</h2>
+              <div className="card">
+                <ModelStep model={model} />
+                {perms.needsAccessibility && (
+                  <div className={`step ${perms.accessibility ? "done" : ""}`}>
+                    <span className="num">{perms.accessibility ? "✓" : "2"}</span>
+                    <div className="text">
+                      <div className="title">Allow Accessibility</div>
+                      <div className="hint">
+                        Lets Yapp hear your shortcut in any app and paste the text where your cursor is.
+                      </div>
                     </div>
+                    {!perms.accessibility && (
+                      <button className="btn primary" onClick={() => api.requestAccessibility()}>
+                        Open Settings
+                      </button>
+                    )}
                   </div>
-                  {!perms.accessibility && (
-                    <button className="btn primary" onClick={() => api.requestAccessibility()}>
-                      Open Settings
-                    </button>
-                  )}
+                )}
+              </div>
+            </section>
+          )}
+
+          <section className="group">
+            <h2>Shortcut</h2>
+            <div className="card">
+              <ShortcutRow
+                keys={settings.shortcut}
+                mac={mac}
+                onChange={(shortcut) => save({ shortcut })}
+              />
+              <div className="row">
+                <div className="text">
+                  <div className="title">Mode</div>
+                  <div className="hint">
+                    {settings.mode === "hold"
+                      ? "Hold the shortcut while you talk. Release to type."
+                      : "Press once to start, press again to type."}
+                  </div>
                 </div>
-              )}
+                <div className="segmented" role="group" aria-label="Mode">
+                  <button aria-pressed={settings.mode === "hold"} onClick={() => save({ mode: "hold" })}>
+                    Hold to talk
+                  </button>
+                  <button aria-pressed={settings.mode === "toggle"} onClick={() => save({ mode: "toggle" })}>
+                    Toggle
+                  </button>
+                </div>
+              </div>
             </div>
           </section>
-        )}
 
-        <section className="group">
-          <h2>Shortcut</h2>
-          <div className="card">
-            <ShortcutRow
-              keys={settings.shortcut}
-              mac={mac}
-              onChange={(shortcut) => save({ shortcut })}
-            />
-            <div className="row">
-              <div className="text">
-                <div className="title">Mode</div>
-                <div className="hint">
-                  {settings.mode === "hold"
-                    ? "Hold the shortcut while you talk. Release to type."
-                    : "Press once to start, press again to type."}
+          <section className="group">
+            <h2>Input and output</h2>
+            <div className="card">
+              <div className="row">
+                <div className="text">
+                  <div className="title">Microphone</div>
+                </div>
+                <select
+                  id="microphone"
+                  aria-label="Microphone"
+                  value={settings.microphone ?? ""}
+                  onChange={(e) => save({ microphone: e.target.value || null })}
+                >
+                  <option value="">System default</option>
+                  {settings.microphone && !mics.includes(settings.microphone) && (
+                    <option value={settings.microphone}>{settings.microphone} (unavailable)</option>
+                  )}
+                  {mics.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="row">
+                <div className="text">
+                  <div className="title">When you finish talking</div>
+                  <div className="hint">
+                    {settings.output === "paste"
+                      ? "Text is pasted where your cursor is. Your clipboard is restored after."
+                      : "Text is copied to the clipboard for you to paste."}
+                  </div>
+                </div>
+                <div className="segmented" role="group" aria-label="Output">
+                  <button aria-pressed={settings.output === "paste"} onClick={() => save({ output: "paste" })}>
+                    Paste
+                  </button>
+                  <button aria-pressed={settings.output === "copy"} onClick={() => save({ output: "copy" })}>
+                    Copy only
+                  </button>
                 </div>
               </div>
-              <div className="segmented" role="group" aria-label="Mode">
-                <button aria-pressed={settings.mode === "hold"} onClick={() => save({ mode: "hold" })}>
-                  Hold to talk
-                </button>
-                <button aria-pressed={settings.mode === "toggle"} onClick={() => save({ mode: "toggle" })}>
-                  Toggle
-                </button>
-              </div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        <section className="group">
-          <h2>Input and output</h2>
-          <div className="card">
-            <div className="row">
-              <div className="text">
-                <div className="title">Microphone</div>
-              </div>
-              <select
-                id="microphone"
-                aria-label="Microphone"
-                value={settings.microphone ?? ""}
-                onChange={(e) => save({ microphone: e.target.value || null })}
-              >
-                <option value="">System default</option>
-                {settings.microphone && !mics.includes(settings.microphone) && (
-                  <option value={settings.microphone}>{settings.microphone} (unavailable)</option>
-                )}
-                {mics.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
+          <section className="group">
+            <h2>General</h2>
+            <div className="card">
+              <ToggleRow
+                id="overlay"
+                title="Show recording indicator"
+                hint="A small pill at the bottom of the screen while Yapp listens."
+                checked={settings.showOverlay}
+                onChange={(showOverlay) => save({ showOverlay })}
+              />
+              <ToggleRow
+                id="instant"
+                title="Instant start"
+                hint="Keeps the microphone open so your first words are never cut off. Your system will show the microphone as in use."
+                checked={settings.instantStart}
+                onChange={(instantStart) => save({ instantStart })}
+              />
+              <ToggleRow
+                id="sound"
+                title="Play a sound when listening"
+                hint="A soft tone the moment Yapp starts hearing you."
+                checked={settings.startSound}
+                onChange={(startSound) => save({ startSound })}
+              />
+              <ToggleRow
+                id="login"
+                title="Start Yapp when you log in"
+                checked={settings.startAtLogin}
+                onChange={(startAtLogin) => save({ startAtLogin })}
+              />
             </div>
-            <div className="row">
-              <div className="text">
-                <div className="title">When you finish talking</div>
-                <div className="hint">
-                  {settings.output === "paste"
-                    ? "Text is pasted where your cursor is. Your clipboard is restored after."
-                    : "Text is copied to the clipboard for you to paste."}
-                </div>
-              </div>
-              <div className="segmented" role="group" aria-label="Output">
-                <button aria-pressed={settings.output === "paste"} onClick={() => save({ output: "paste" })}>
-                  Paste
-                </button>
-                <button aria-pressed={settings.output === "copy"} onClick={() => save({ output: "copy" })}>
-                  Copy only
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
+          </section>
 
-        <section className="group">
-          <h2>General</h2>
-          <div className="card">
-            <ToggleRow
-              id="overlay"
-              title="Show recording indicator"
-              hint="A small pill at the bottom of the screen while Yapp listens."
-              checked={settings.showOverlay}
-              onChange={(showOverlay) => save({ showOverlay })}
-            />
-            <ToggleRow
-              id="instant"
-              title="Instant start"
-              hint="Keeps the microphone open so your first words are never cut off. Your system will show the microphone as in use."
-              checked={settings.instantStart}
-              onChange={(instantStart) => save({ instantStart })}
-            />
-            <ToggleRow
-              id="sound"
-              title="Play a sound when listening"
-              hint="A soft tone the moment Yapp starts hearing you."
-              checked={settings.startSound}
-              onChange={(startSound) => save({ startSound })}
-            />
-            <ToggleRow
-              id="login"
-              title="Start Yapp when you log in"
-              checked={settings.startAtLogin}
-              onChange={(startAtLogin) => save({ startAtLogin })}
-            />
-          </div>
-        </section>
-
-        <footer className="footer">
-          Speech recognition runs on this computer. Model: Parakeet TDT 0.6B v3 by NVIDIA, CC BY 4.0.
-        </footer>
-      </main>
+          <footer className="footer">
+            Speech recognition runs on this computer. Model: Parakeet TDT 0.6B v3 by NVIDIA, CC BY 4.0.
+          </footer>
+        </main>
+      </div>
     </>
   );
 }

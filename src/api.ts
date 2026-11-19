@@ -48,6 +48,7 @@ export const api = {
   requestAccessibility: () => invoke<void>("request_accessibility"),
   setShortcutCapture: (active: boolean) => invoke<void>("set_shortcut_capture", { active }),
   platform: () => invoke<string>("platform"),
+  windowMaterial: () => invoke<"vibrancy" | "mica" | "none">("window_material"),
 };
 
 export function onState(cb: (p: StatePayload) => void): Promise<UnlistenFn> {
