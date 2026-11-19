@@ -1,0 +1,60 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Mode = "hold" | "toggle";
+export type Output = "paste" | "copy";
+export type Phase = "idle" | "recording" | "transcribing";
+
+export interface Settings {
+  shortcut: string[];
+  mode: Mode;
+  microphone: string | null;
+  output: Output;
+  startAtLogin: boolean;
+  showOverlay: boolean;
+}
+
+export interface ModelStatus {
+  installed: boolean;
+  loaded: boolean;
+  downloading: boolean;
+  downloaded: number;
+  total: number;
+  error: string | null;
+}
+
+export interface StatePayload {
+  phase: Phase;
+  error: string | null;
+  showOverlay: boolean;
+}
+
+export interface Permissions {
+  accessibility: boolean;
+  needsAccessibility: boolean;
+}
+
+export const api = {
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
+  listMicrophones: () => invoke<string[]>("list_microphones"),
+  modelStatus: () => invoke<ModelStatus>("model_status"),
+  downloadModel: () => invoke<void>("download_model"),
+  cancelDownload: () => invoke<void>("cancel_download"),
+  permissions: () => invoke<Permissions>("permissions"),
+  requestAccessibility: () => invoke<void>("request_accessibility"),
+  setShortcutCapture: (active: boolean) => invoke<void>("set_shortcut_capture", { active }),
+  platform: () => invoke<string>("platform"),
+};
+
+export function onState(cb: (p: StatePayload) => void): Promise<UnlistenFn> {
+  return listen<StatePayload>("yapp://state", (e) => cb(e.payload));
+}
+
+export function onModel(cb: (m: ModelStatus) => void): Promise<UnlistenFn> {
+  return listen<ModelStatus>("yapp://model", (e) => cb(e.payload));
+}
+
+export function onLevel(cb: (level: number) => void): Promise<UnlistenFn> {
+  return listen<number>("yapp://level", (e) => cb(e.payload));
+}

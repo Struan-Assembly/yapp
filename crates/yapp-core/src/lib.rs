@@ -1,0 +1,11 @@
+//! Yapp's speech engine and audio processing. No UI or OS dependencies, so it
+//! builds and tests on any platform.
+
+pub mod audio;
+pub mod engine;
+pub mod wav;
+
+pub use engine::{Engine, MODEL_FILES};
+
+/// Sample rate the engine expects.
+pub const SAMPLE_RATE: u32 = 16_000;

@@ -1,0 +1,299 @@
+//! The dictation loop: hotkey -> record -> trim -> transcribe -> paste.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+use yapp_core::{audio, Engine, SAMPLE_RATE};
+
+use crate::hotkey::{Hotkey, HotkeyEvent};
+use crate::recorder::Recorder;
+use crate::settings::{self, Mode, Settings};
+use crate::tray::Tray;
+use crate::{models, paste, permissions};
+
+/// Presses shorter than this in hold mode are treated as accidental.
+const MIN_HOLD: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Idle,
+    Recording,
+    Transcribing,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatePayload {
+    pub phase: Phase,
+    pub error: Option<String>,
+    pub show_overlay: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelStatus {
+    pub installed: bool,
+    pub loaded: bool,
+    pub downloading: bool,
+    pub downloaded: u64,
+    pub total: u64,
+    pub error: Option<String>,
+}
+
+pub struct Controller {
+    app: AppHandle,
+    settings: Mutex<Settings>,
+    phase: Mutex<Phase>,
+    started: Mutex<Option<Instant>>,
+    recorder: Recorder,
+    engine: Mutex<Option<Engine>>,
+    model: Mutex<ModelStatus>,
+    cancel_download: Mutex<Option<Arc<AtomicBool>>>,
+    pub hotkey: OnceLock<Hotkey>,
+    pub tray: OnceLock<Tray>,
+}
+
+impl Controller {
+    pub fn new(app: AppHandle) -> Arc<Self> {
+        let settings = settings::load(&config_dir(&app));
+        let installed = models::is_installed(&data_dir(&app));
+        Arc::new(Self {
+            app,
+            settings: Mutex::new(settings),
+            phase: Mutex::new(Phase::Idle),
+            started: Mutex::new(None),
+            recorder: Recorder::new(),
+            engine: Mutex::new(None),
+            model: Mutex::new(ModelStatus {
+                installed,
+                loaded: false,
+                downloading: false,
+                downloaded: 0,
+                total: models::total_size(),
+                error: None,
+            }),
+            cancel_download: Mutex::new(None),
+            hotkey: OnceLock::new(),
+            tray: OnceLock::new(),
+        })
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.lock().unwrap().clone()
+    }
+
+    pub fn update_settings(&self, new: Settings) -> anyhow::Result<()> {
+        settings::save(&config_dir(&self.app), &new)?;
+        if let Some(h) = self.hotkey.get() {
+            h.set_shortcut(new.shortcut.clone());
+        }
+        *self.settings.lock().unwrap() = new;
+        self.emit_state(None);
+        Ok(())
+    }
+
+    pub fn phase(&self) -> Phase {
+        *self.phase.lock().unwrap()
+    }
+
+    pub fn on_hotkey(self: &Arc<Self>, event: HotkeyEvent) {
+        let mode = self.settings.lock().unwrap().mode;
+        match (event, mode, self.phase()) {
+            (HotkeyEvent::Pressed, _, Phase::Idle) => self.start_recording(),
+            (HotkeyEvent::Pressed, Mode::Toggle, Phase::Recording) => self.finish_recording(),
+            (HotkeyEvent::Released, Mode::Hold, Phase::Recording) => self.finish_recording(),
+            (HotkeyEvent::Cancelled, _, Phase::Recording) => self.cancel_recording(),
+            _ => {}
+        }
+    }
+
+    fn start_recording(self: &Arc<Self>) {
+        if !self.model.lock().unwrap().installed {
+            crate::show_settings(&self.app);
+            self.emit_state(Some("Download the speech model to start dictating.".into()));
+            return;
+        }
+        let mic = self.settings.lock().unwrap().microphone.clone();
+        if let Err(e) = self.recorder.start(mic) {
+            self.emit_state(Some(format!("Couldn't open the microphone: {e:#}")));
+            return;
+        }
+        *self.started.lock().unwrap() = Some(Instant::now());
+        self.set_phase(Phase::Recording);
+        self.spawn_level_meter();
+        // Warm the engine while the user talks.
+        self.ensure_engine_async();
+    }
+
+    fn cancel_recording(&self) {
+        let _ = self.recorder.stop();
+        self.set_phase(Phase::Idle);
+    }
+
+    fn finish_recording(self: &Arc<Self>) {
+        let held = self.started.lock().unwrap().take().map(|t| t.elapsed()).unwrap_or_default();
+        let recording = self.recorder.stop();
+        if self.settings.lock().unwrap().mode == Mode::Hold && held < MIN_HOLD {
+            self.set_phase(Phase::Idle);
+            return;
+        }
+        self.set_phase(Phase::Transcribing);
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let result = this.transcribe(recording.samples, recording.rate);
+            match result {
+                Ok(Some(text)) => {
+                    let output = this.settings.lock().unwrap().output;
+                    let output = if permissions::accessibility_granted() {
+                        output
+                    } else {
+                        crate::settings::Output::Copy
+                    };
+                    let err = paste::deliver(&this.app, &text, output).err().map(|e| format!("{e:#}"));
+                    this.set_phase(Phase::Idle);
+                    if err.is_some() {
+                        this.emit_state(err);
+                    } else if !permissions::accessibility_granted() {
+                        this.emit_state(Some("Copied. Allow Accessibility in Settings so Yapp can paste.".into()));
+                    }
+                }
+                Ok(None) => this.set_phase(Phase::Idle),
+                Err(e) => {
+                    this.set_phase(Phase::Idle);
+                    this.emit_state(Some(format!("Transcription failed: {e:#}")));
+                }
+            }
+        });
+    }
+
+    fn transcribe(&self, samples: Vec<f32>, rate: u32) -> anyhow::Result<Option<String>> {
+        let audio16 = audio::resample(&samples, rate, SAMPLE_RATE);
+        let Some(speech) = audio::trim_silence(&audio16, SAMPLE_RATE, 200) else {
+            return Ok(None);
+        };
+        let mut guard = self.engine.lock().unwrap();
+        if guard.is_none() {
+            *guard = Some(Engine::load(&models::model_dir(&data_dir(&self.app)))?);
+            self.model.lock().unwrap().loaded = true;
+        }
+        let text = guard.as_mut().unwrap().transcribe(&speech)?;
+        Ok(if text.trim().is_empty() { None } else { Some(text) })
+    }
+
+    /// Loads the engine in the background if the model is installed.
+    pub fn ensure_engine_async(self: &Arc<Self>) {
+        {
+            let m = self.model.lock().unwrap();
+            if !m.installed || m.loaded {
+                return;
+            }
+        }
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let mut guard = this.engine.lock().unwrap();
+            if guard.is_some() {
+                return;
+            }
+            match Engine::load(&models::model_dir(&data_dir(&this.app))) {
+                Ok(engine) => {
+                    *guard = Some(engine);
+                    this.model.lock().unwrap().loaded = true;
+                }
+                Err(e) => this.model.lock().unwrap().error = Some(format!("{e:#}")),
+            }
+            drop(guard);
+            this.emit_model();
+        });
+    }
+
+    fn spawn_level_meter(self: &Arc<Self>) {
+        let this = self.clone();
+        std::thread::spawn(move || {
+            while this.phase() == Phase::Recording {
+                let _ = this.app.emit_to("overlay", "yapp://level", this.recorder.level());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+    }
+
+    fn set_phase(&self, phase: Phase) {
+        *self.phase.lock().unwrap() = phase;
+        if let Some(t) = self.tray.get() {
+            t.set_phase(phase);
+        }
+        self.emit_state(None);
+    }
+
+    pub fn emit_state(&self, error: Option<String>) {
+        if let Some(e) = &error {
+            log::warn!("{e}");
+        }
+        let payload = StatePayload {
+            phase: self.phase(),
+            error,
+            show_overlay: self.settings.lock().unwrap().show_overlay,
+        };
+        let _ = self.app.emit("yapp://state", payload);
+    }
+
+    pub fn model_status(&self) -> ModelStatus {
+        self.model.lock().unwrap().clone()
+    }
+
+    fn emit_model(&self) {
+        let _ = self.app.emit("yapp://model", self.model_status());
+    }
+
+    pub fn start_download(self: &Arc<Self>) {
+        {
+            let mut m = self.model.lock().unwrap();
+            if m.downloading || m.installed {
+                return;
+            }
+            m.downloading = true;
+            m.error = None;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.cancel_download.lock().unwrap() = Some(cancel.clone());
+        self.emit_model();
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let result = models::download(&data_dir(&this.app), cancel, |done, total| {
+                {
+                    let mut m = this.model.lock().unwrap();
+                    m.downloaded = done;
+                    m.total = total;
+                }
+                this.emit_model();
+            });
+            {
+                let mut m = this.model.lock().unwrap();
+                m.downloading = false;
+                match result {
+                    Ok(()) => m.installed = true,
+                    Err(e) => m.error = Some(format!("{e:#}")),
+                }
+            }
+            this.emit_model();
+            this.ensure_engine_async();
+        });
+    }
+
+    pub fn cancel_download(&self) {
+        if let Some(c) = self.cancel_download.lock().unwrap().take() {
+            c.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+pub fn data_dir(app: &AppHandle) -> std::path::PathBuf {
+    app.path().app_data_dir().expect("app data dir")
+}
+
+pub fn config_dir(app: &AppHandle) -> std::path::PathBuf {
+    app.path().app_config_dir().expect("app config dir")
+}
