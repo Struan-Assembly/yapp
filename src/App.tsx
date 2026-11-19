@@ -3,6 +3,7 @@ import {
   api,
   onModel,
   onState,
+  onWindowFocus,
   type ModelStatus,
   type Permissions,
   type Phase,
@@ -35,16 +36,16 @@ export function App() {
       if (s.error) setError(s.error);
     });
     const unModel = onModel(setModel);
-    // Permission changes happen in System Settings, so re-check on focus.
-    const refresh = () => {
+    // Permissions change in System Settings and microphones come and go,
+    // so re-check whenever the window gains focus.
+    const unFocus = onWindowFocus(() => {
       api.permissions().then(setPerms);
       api.listMicrophones().then(setMics);
-    };
-    window.addEventListener("focus", refresh);
+    });
     return () => {
       unState.then((f) => f());
       unModel.then((f) => f());
-      window.removeEventListener("focus", refresh);
+      unFocus.then((f) => f());
     };
   }, []);
 

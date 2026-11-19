@@ -8,8 +8,8 @@
 //! the shortcut was pressed.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,19 @@ use cpal::{FromSample, SizedSample};
 const WARM_FOR: Duration = Duration::from_secs(5 * 60);
 /// Audio kept from just before the shortcut is pressed.
 const PRE_ROLL_SECS: f32 = 0.4;
+/// A stream with no audio callback for this long counts as dead: an unplugged
+/// microphone often goes silent without reporting an error.
+const STALL_MS: u64 = 300;
+/// A freshly opened stream gets longer to deliver its first audio.
+const FIRST_AUDIO_MS: u64 = 2_000;
+/// Extra tries on the default microphone when opening fails, for example
+/// while the system is still switching devices after a disconnect.
+const RETRIES: u32 = 3;
+const RETRY_DELAY: Duration = Duration::from_millis(150);
+/// How often a recording is checked for a lost microphone.
+const CAPTURE_CHECK: Duration = Duration::from_millis(100);
+/// How often instant start checks that its stream is still alive.
+const KEEP_OPEN_CHECK: Duration = Duration::from_secs(1);
 
 /// Captured mono audio and its sample rate.
 pub struct Recording {
@@ -46,11 +59,43 @@ struct Shared {
     buffers: Mutex<Buffers>,
     failed: AtomicBool,
     pre_roll_len: usize,
+    opened: Instant,
+    /// Milliseconds after `opened` of the latest audio callback, 0 before the first.
+    last_audio: AtomicU64,
+}
+
+impl Shared {
+    fn dead(&self) -> bool {
+        let now = self.opened.elapsed().as_millis() as u64;
+        is_dead(self.failed.load(Ordering::Relaxed), self.last_audio.load(Ordering::Relaxed), now)
+    }
+}
+
+/// Whether a stream is dead: its error callback fired, or its audio stopped.
+fn is_dead(failed: bool, last_audio_ms: u64, now_ms: u64) -> bool {
+    if failed {
+        return true;
+    }
+    if last_audio_ms == 0 {
+        now_ms > FIRST_AUDIO_MS
+    } else {
+        now_ms.saturating_sub(last_audio_ms) > STALL_MS
+    }
+}
+
+/// The microphone to record from: the one named in settings while it is
+/// plugged in, otherwise the system default.
+fn choose_device(wanted: Option<&str>, available: &[String], default: Option<&str>) -> Option<String> {
+    match wanted {
+        Some(name) if available.iter().any(|a| a == name) => Some(name.to_string()),
+        _ => default.map(str::to_string),
+    }
 }
 
 struct Live {
     _stream: cpal::Stream,
-    device: Option<String>,
+    /// Name of the device the stream is bound to.
+    device: String,
     rate: u32,
     shared: Arc<Shared>,
 }
@@ -65,101 +110,28 @@ impl Live {
 pub struct Recorder {
     tx: Sender<Command>,
     level: Arc<AtomicU32>,
+    lost: Arc<AtomicBool>,
 }
 
 impl Recorder {
     pub fn new() -> Self {
         let (tx, rx) = channel::<Command>();
         let level = Arc::new(AtomicU32::new(0));
-        let lvl = level.clone();
+        let lost = Arc::new(AtomicBool::new(false));
+        let worker = Worker {
+            live: None,
+            keep_open: false,
+            wanted: None,
+            close_at: None,
+            level: level.clone(),
+            lost: lost.clone(),
+            reopen_failing: false,
+        };
         std::thread::Builder::new()
             .name("yapp-recorder".into())
-            .spawn(move || {
-                let mut live: Option<Live> = None;
-                let mut keep_open = false;
-                let mut close_at: Option<Instant> = None;
-                loop {
-                    let next = match close_at {
-                        Some(t) => rx.recv_timeout(t.saturating_duration_since(Instant::now())),
-                        None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                    };
-                    let cmd = match next {
-                        Ok(c) => c,
-                        Err(RecvTimeoutError::Disconnected) => break,
-                        Err(RecvTimeoutError::Timeout) => {
-                            // Warm period over.
-                            if !keep_open && !live.as_ref().is_some_and(Live::capturing) {
-                                live = None;
-                                lvl.store(0, Ordering::Relaxed);
-                            }
-                            close_at = None;
-                            continue;
-                        }
-                    };
-                    match cmd {
-                        Command::Start(device, reply) => {
-                            close_at = None;
-                            let reusable = live.as_ref().is_some_and(|l| {
-                                l.device == device && !l.shared.failed.load(Ordering::Relaxed)
-                            });
-                            if !reusable {
-                                live = None;
-                                match open(device, lvl.clone()) {
-                                    Ok(l) => live = Some(l),
-                                    Err(e) => {
-                                        let _ = reply.send(Err(e));
-                                        continue;
-                                    }
-                                }
-                            }
-                            if let Some(l) = &live {
-                                let mut b = l.shared.buffers.lock().unwrap();
-                                let pre: Vec<f32> = b.pre_roll.drain(..).collect();
-                                b.samples = pre;
-                                b.capturing = true;
-                            }
-                            let _ = reply.send(Ok(()));
-                        }
-                        Command::Stop(reply) => {
-                            let rec = match &live {
-                                Some(l) => {
-                                    let mut b = l.shared.buffers.lock().unwrap();
-                                    b.capturing = false;
-                                    Recording { samples: std::mem::take(&mut b.samples), rate: l.rate }
-                                }
-                                None => Recording { samples: Vec::new(), rate: 16_000 },
-                            };
-                            if !keep_open {
-                                close_at = Some(Instant::now() + WARM_FOR);
-                            }
-                            let _ = reply.send(rec);
-                        }
-                        Command::KeepOpen(on, device) => {
-                            keep_open = on;
-                            let capturing = live.as_ref().is_some_and(Live::capturing);
-                            let stale = live.as_ref().is_some_and(|l| {
-                                l.device != device || l.shared.failed.load(Ordering::Relaxed)
-                            });
-                            if stale && !capturing {
-                                live = None;
-                            }
-                            if on {
-                                close_at = None;
-                                if live.is_none() {
-                                    match open(device, lvl.clone()) {
-                                        Ok(l) => live = Some(l),
-                                        Err(e) => log::warn!("couldn't keep microphone open: {e:#}"),
-                                    }
-                                }
-                            } else if live.is_some() && !capturing {
-                                close_at = Some(Instant::now() + WARM_FOR);
-                            }
-                        }
-                    }
-                }
-            })
+            .spawn(move || worker.run(rx))
             .expect("spawn recorder thread");
-        Self { tx, level }
+        Self { tx, level, lost }
     }
 
     /// Starts capturing. Instant when the microphone is already warm.
@@ -187,31 +159,215 @@ impl Recorder {
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
+
+    /// True once if the microphone was lost during the current recording.
+    pub fn take_lost(&self) -> bool {
+        self.lost.swap(false, Ordering::Relaxed)
+    }
+}
+
+/// Owns the stream on the recorder thread.
+struct Worker {
+    live: Option<Live>,
+    keep_open: bool,
+    /// Microphone setting for instant start.
+    wanted: Option<String>,
+    close_at: Option<Instant>,
+    level: Arc<AtomicU32>,
+    lost: Arc<AtomicBool>,
+    /// Instant start couldn't reopen the microphone; logged once.
+    reopen_failing: bool,
+}
+
+impl Worker {
+    fn run(mut self, rx: Receiver<Command>) {
+        loop {
+            let capturing = self.capturing();
+            let check_at = if capturing {
+                Some(Instant::now() + CAPTURE_CHECK)
+            } else if self.keep_open {
+                Some(Instant::now() + KEEP_OPEN_CHECK)
+            } else {
+                None
+            };
+            let next = match self.close_at.into_iter().chain(check_at).min() {
+                Some(t) => rx.recv_timeout(t.saturating_duration_since(Instant::now())),
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match next {
+                Ok(Command::Start(device, reply)) => {
+                    let _ = reply.send(self.start(device));
+                }
+                Ok(Command::Stop(reply)) => {
+                    let _ = reply.send(self.stop());
+                }
+                Ok(Command::KeepOpen(on, device)) => self.set_keep_open(on, device),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => self.tick(),
+            }
+        }
+    }
+
+    fn capturing(&self) -> bool {
+        self.live.as_ref().is_some_and(Live::capturing)
+    }
+
+    fn dead(&self) -> bool {
+        self.live.as_ref().is_none_or(|l| l.shared.dead())
+    }
+
+    fn close(&mut self) {
+        self.live = None;
+        self.level.store(0, Ordering::Relaxed);
+    }
+
+    fn start(&mut self, device: Option<String>) -> Result<()> {
+        self.close_at = None;
+        self.lost.store(false, Ordering::Relaxed);
+        // Reuse the warm stream only while it is alive and still bound to the
+        // device this recording should use, which follows the system default.
+        let target = resolve(device.as_deref());
+        let reusable = !self.dead()
+            && matches!((&self.live, &target), (Some(l), Ok((name, _))) if &l.device == name);
+        if !reusable {
+            self.close();
+            self.live = Some(open_with_retry(target, self.level.clone())?);
+        }
+        if let Some(l) = &self.live {
+            let mut b = l.shared.buffers.lock().unwrap();
+            let pre: Vec<f32> = b.pre_roll.drain(..).collect();
+            b.samples = pre;
+            b.capturing = true;
+        }
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Recording {
+        let rec = match &self.live {
+            Some(l) => {
+                let mut b = l.shared.buffers.lock().unwrap();
+                b.capturing = false;
+                Recording { samples: std::mem::take(&mut b.samples), rate: l.rate }
+            }
+            None => Recording { samples: Vec::new(), rate: 16_000 },
+        };
+        if !self.keep_open {
+            self.close_at = Some(Instant::now() + WARM_FOR);
+        }
+        rec
+    }
+
+    fn set_keep_open(&mut self, on: bool, device: Option<String>) {
+        self.keep_open = on;
+        let changed = self.wanted != device;
+        self.wanted = device;
+        if self.capturing() {
+            return;
+        }
+        if changed {
+            self.close();
+        }
+        if on {
+            self.close_at = None;
+            self.reopen_failing = false;
+            self.keep_alive();
+        } else if self.live.is_some() {
+            self.close_at = Some(Instant::now() + WARM_FOR);
+        }
+    }
+
+    fn tick(&mut self) {
+        let capturing = self.capturing();
+        if self.close_at.is_some_and(|t| t <= Instant::now()) {
+            // Warm period over.
+            if !self.keep_open && !capturing {
+                self.close();
+            }
+            self.close_at = None;
+        }
+        if capturing {
+            if self.dead() && !self.lost.swap(true, Ordering::Relaxed) {
+                log::warn!("microphone lost during recording");
+                self.level.store(0, Ordering::Relaxed);
+            }
+        } else if self.keep_open {
+            self.keep_alive();
+        }
+    }
+
+    /// Instant start: reopens a dead stream, on the default microphone when
+    /// the one in settings is gone.
+    fn keep_alive(&mut self) {
+        if !self.dead() {
+            return;
+        }
+        self.close();
+        match resolve(self.wanted.as_deref()).and_then(|(name, d)| open(name, d, self.level.clone())) {
+            Ok(l) => {
+                if self.reopen_failing {
+                    log::info!("microphone reopened on {:?}", l.device);
+                }
+                self.reopen_failing = false;
+                self.live = Some(l);
+            }
+            Err(e) => {
+                if !self.reopen_failing {
+                    log::warn!("couldn't keep microphone open: {e:#}");
+                }
+                self.reopen_failing = true;
+            }
+        }
+    }
+}
+
+fn device_name(d: &cpal::Device) -> Option<String> {
+    d.description().ok().map(|x| x.name().to_string())
 }
 
 /// Names of available input devices.
 pub fn list_devices() -> Vec<String> {
     let host = cpal::default_host();
-    host.input_devices()
-        .map(|devs| devs.filter_map(|d| d.description().ok().map(|x| x.name().to_string())).collect())
-        .unwrap_or_default()
+    host.input_devices().map(|devs| devs.filter_map(|d| device_name(&d)).collect()).unwrap_or_default()
 }
 
-fn find_device(name: Option<&str>) -> Result<cpal::Device> {
+/// Finds the device a recording should use and its name.
+fn resolve(wanted: Option<&str>) -> Result<(String, cpal::Device)> {
     let host = cpal::default_host();
-    if let Some(name) = name {
-        if let Ok(mut devs) = host.input_devices() {
-            if let Some(d) = devs.find(|d| d.description().map(|x| x.name() == name).unwrap_or(false)) {
-                return Ok(d);
-            }
+    let mut devices: Vec<(String, cpal::Device)> = host
+        .input_devices()
+        .map(|devs| devs.filter_map(|d| Some((device_name(&d)?, d))).collect())
+        .unwrap_or_default();
+    let default = host.default_input_device();
+    let default_name = default.as_ref().and_then(device_name);
+    let names: Vec<String> = devices.iter().map(|(n, _)| n.clone()).collect();
+    let chosen = choose_device(wanted, &names, default_name.as_deref());
+    if let Some(name) = wanted {
+        if chosen.as_deref() != Some(name) {
+            log::info!("microphone {name:?} not found, using default");
         }
-        log::warn!("microphone {name:?} not found, using default");
     }
-    host.default_input_device().context("no microphone found")
+    match chosen {
+        Some(name) if Some(&name) != default_name.as_ref() => {
+            let i = devices.iter().position(|(n, _)| *n == name).context("no microphone found")?;
+            Ok(devices.swap_remove(i))
+        }
+        _ => Ok((default_name.unwrap_or_default(), default.context("no microphone found")?)),
+    }
 }
 
-fn open(name: Option<String>, level: Arc<AtomicU32>) -> Result<Live> {
-    let device = find_device(name.as_deref())?;
+/// Opens the target device, then retries on the current default device.
+fn open_with_retry(target: Result<(String, cpal::Device)>, level: Arc<AtomicU32>) -> Result<Live> {
+    let mut result = target.and_then(|(name, d)| open(name, d, level.clone()));
+    for _ in 0..RETRIES {
+        let Err(e) = &result else { break };
+        log::warn!("couldn't open microphone, retrying on the default: {e:#}");
+        std::thread::sleep(RETRY_DELAY);
+        result = resolve(None).and_then(|(name, d)| open(name, d, level.clone()));
+    }
+    result
+}
+
+fn open(name: String, device: cpal::Device, level: Arc<AtomicU32>) -> Result<Live> {
     let supported = device.default_input_config().context("microphone config")?;
     let rate = supported.sample_rate();
     let channels = supported.channels() as usize;
@@ -220,6 +376,8 @@ fn open(name: Option<String>, level: Arc<AtomicU32>) -> Result<Live> {
         buffers: Mutex::new(Buffers::default()),
         failed: AtomicBool::new(false),
         pre_roll_len: (rate as f32 * PRE_ROLL_SECS) as usize,
+        opened: Instant::now(),
+        last_audio: AtomicU64::new(0),
     });
 
     use cpal::SampleFormat as F;
@@ -252,6 +410,8 @@ where
         .build_input_stream::<T, _, _>(
             config,
             move |data: &[T], _| {
+                let since_open = shared.opened.elapsed().as_millis() as u64;
+                shared.last_audio.store(since_open.max(1), Ordering::Relaxed);
                 let ch = channels.max(1);
                 let mut sum = 0.0f32;
                 let mut mono = Vec::with_capacity(data.len() / ch);
@@ -283,4 +443,28 @@ where
         )
         .context("opening microphone")?;
     Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_mic_used_while_plugged_in_else_default() {
+        let mics = ["Desk".to_string(), "Laptop".to_string()];
+        assert_eq!(choose_device(Some("Desk"), &mics, Some("Laptop")).as_deref(), Some("Desk"));
+        assert_eq!(choose_device(Some("Gone"), &mics, Some("Laptop")).as_deref(), Some("Laptop"));
+        assert_eq!(choose_device(None, &mics, Some("Laptop")).as_deref(), Some("Laptop"));
+        assert_eq!(choose_device(Some("Gone"), &[], None), None);
+    }
+
+    #[test]
+    fn stream_is_dead_when_failed_or_silent() {
+        assert!(is_dead(true, 1_000, 1_010));
+        assert!(!is_dead(false, 1_000, 1_000 + STALL_MS));
+        assert!(is_dead(false, 1_000, 1_001 + STALL_MS));
+        // No audio yet: a fresh stream gets a grace period.
+        assert!(!is_dead(false, 0, FIRST_AUDIO_MS));
+        assert!(is_dead(false, 0, FIRST_AUDIO_MS + 1));
+    }
 }

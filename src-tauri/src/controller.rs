@@ -18,6 +18,13 @@ use crate::{models, paste, permissions, sound};
 /// Presses shorter than this in hold mode are treated as accidental.
 const MIN_HOLD: Duration = Duration::from_millis(250);
 
+/// Work for the controller thread.
+enum Event {
+    Hotkey(HotkeyEvent),
+    /// The microphone disconnected during a recording.
+    MicLost,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
@@ -58,7 +65,7 @@ pub struct Controller {
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
     pub hotkey: OnceLock<Hotkey>,
     pub tray: OnceLock<Tray>,
-    events: OnceLock<Sender<HotkeyEvent>>,
+    events: OnceLock<Sender<Event>>,
 }
 
 impl Controller {
@@ -90,7 +97,7 @@ impl Controller {
     /// Starts the worker that handles hotkey events. Opening the microphone
     /// can block, so it must not run on the keyboard hook thread.
     pub fn start(self: &Arc<Self>) {
-        let (tx, rx) = channel::<HotkeyEvent>();
+        let (tx, rx) = channel::<Event>();
         let _ = self.events.set(tx);
         let this = self.clone();
         std::thread::Builder::new()
@@ -107,7 +114,7 @@ impl Controller {
     /// Called from the hotkey thread; returns immediately.
     pub fn on_hotkey(&self, event: HotkeyEvent) {
         if let Some(tx) = self.events.get() {
-            let _ = tx.send(event);
+            let _ = tx.send(Event::Hotkey(event));
         }
     }
 
@@ -135,8 +142,14 @@ impl Controller {
         *self.phase.lock().unwrap()
     }
 
-    fn handle(self: &Arc<Self>, event: HotkeyEvent) {
+    fn handle(self: &Arc<Self>, event: Event) {
         let mode = self.settings.lock().unwrap().mode;
+        let event = match event {
+            Event::Hotkey(e) => e,
+            // Keep what was captured before the disconnect.
+            Event::MicLost if self.phase() == Phase::Recording => return self.finish_recording(),
+            Event::MicLost => return,
+        };
         match (event, mode, self.phase()) {
             (HotkeyEvent::Pressed, _, Phase::Idle) => self.start_recording(),
             (HotkeyEvent::Pressed, Mode::Toggle, Phase::Recording) => self.finish_recording(),
@@ -259,6 +272,11 @@ impl Controller {
         std::thread::spawn(move || {
             while this.phase() == Phase::Recording {
                 let _ = this.app.emit_to("overlay", "yapp://level", this.recorder.level());
+                if this.recorder.take_lost() {
+                    if let Some(tx) = this.events.get() {
+                        let _ = tx.send(Event::MicLost);
+                    }
+                }
                 std::thread::sleep(Duration::from_millis(50));
             }
         });

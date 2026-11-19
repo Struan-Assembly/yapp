@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export type Mode = "hold" | "toggle";
 export type Output = "paste" | "copy";
@@ -59,4 +60,11 @@ export function onModel(cb: (m: ModelStatus) => void): Promise<UnlistenFn> {
 
 export function onLevel(cb: (level: number) => void): Promise<UnlistenFn> {
   return listen<number>("yapp://level", (e) => cb(e.payload));
+}
+
+/** Fires when this native window gains focus. */
+export function onWindowFocus(cb: () => void): Promise<UnlistenFn> {
+  return getCurrentWindow().onFocusChanged((e) => {
+    if (e.payload) cb();
+  });
 }
