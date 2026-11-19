@@ -7,7 +7,8 @@ Yapp downloads NVIDIA Parakeet TDT 0.6B v3
 Creative Commons Attribution 4.0 (CC BY 4.0,
 https://creativecommons.org/licenses/by/4.0/). The ONNX export was produced
 by Ilya Stupakov (https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx),
-also under CC BY 4.0. The model files are redistributed unmodified.
+also under CC BY 4.0. The model files are redistributed unmodified from
+https://huggingface.co/struan-assembly/yapp-parakeet-tdt-0.6b-v3.
 
 ## Libraries
 

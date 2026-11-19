@@ -10,9 +10,8 @@ use anyhow::{bail, Context, Result};
 /// Folder name for the installed model.
 pub const MODEL_ID: &str = "parakeet-tdt-0.6b-v3-int8";
 
-/// Where model files are downloaded from.
-/// TODO: switch to Yapp's own Hugging Face repo once it exists.
-pub const BASE_URL: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/main";
+/// Where model files are downloaded from: Yapp's own Hugging Face repo.
+pub const BASE_URL: &str = "https://huggingface.co/struan-assembly/yapp-parakeet-tdt-0.6b-v3/resolve/main";
 
 /// Each file and its exact size in bytes.
 pub const FILES: [(&str, u64); 4] = [
