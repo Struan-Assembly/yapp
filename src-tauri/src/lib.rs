@@ -5,6 +5,7 @@ mod paste;
 mod permissions;
 mod recorder;
 mod settings;
+mod sound;
 mod tray;
 
 use std::sync::Arc;
@@ -124,6 +125,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let ctl = Controller::new(handle.clone());
             app.manage(ctl.clone());
+            ctl.start();
 
             let _ = ctl.tray.set(tray::create(&handle)?);
             let hk = {

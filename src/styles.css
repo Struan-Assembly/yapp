@@ -432,6 +432,15 @@ body.overlay {
   animation: pulse 0.9s ease-in-out infinite;
 }
 
+/* Microphone still opening: grey cursor until audio flows. */
+.pill.starting .caret {
+  background: #7d8b8e;
+}
+
+.pill.starting .bars span {
+  opacity: 0.4;
+}
+
 .bars {
   display: inline-flex;
   align-items: center;

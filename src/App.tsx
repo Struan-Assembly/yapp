@@ -76,7 +76,7 @@ export function App() {
   if (!setupDone) {
     statusClass = "";
     statusText = "Setup needed";
-  } else if (phase === "recording") {
+  } else if (phase === "recording" || phase === "starting") {
     statusClass = "recording";
     statusText = "Listening";
   } else if (phase === "transcribing") {
@@ -214,6 +214,20 @@ export function App() {
               hint="A small pill at the bottom of the screen while Yapp listens."
               checked={settings.showOverlay}
               onChange={(showOverlay) => save({ showOverlay })}
+            />
+            <ToggleRow
+              id="instant"
+              title="Instant start"
+              hint="Keeps the microphone open so your first words are never cut off. Your system will show the microphone as in use."
+              checked={settings.instantStart}
+              onChange={(instantStart) => save({ instantStart })}
+            />
+            <ToggleRow
+              id="sound"
+              title="Play a sound when listening"
+              hint="A soft tone the moment Yapp starts hearing you."
+              checked={settings.startSound}
+              onChange={(startSound) => save({ startSound })}
             />
             <ToggleRow
               id="login"

@@ -17,13 +17,13 @@ fn icon_bytes(phase: Phase) -> &'static [u8] {
     // coral icons that read on light and dark taskbars.
     #[cfg(target_os = "macos")]
     match phase {
-        Phase::Recording => include_bytes!("../icons/tray/recording.png"),
+        Phase::Starting | Phase::Recording => include_bytes!("../icons/tray/recording.png"),
         Phase::Transcribing => include_bytes!("../icons/tray/transcribing.png"),
         _ => include_bytes!("../icons/tray/idle.png"),
     }
     #[cfg(not(target_os = "macos"))]
     match phase {
-        Phase::Recording => include_bytes!("../icons/tray/recording-color.png"),
+        Phase::Starting | Phase::Recording => include_bytes!("../icons/tray/recording-color.png"),
         Phase::Transcribing => include_bytes!("../icons/tray/transcribing-color.png"),
         _ => include_bytes!("../icons/tray/idle-color.png"),
     }
@@ -32,6 +32,7 @@ fn icon_bytes(phase: Phase) -> &'static [u8] {
 fn status_text(phase: Phase) -> &'static str {
     match phase {
         Phase::Idle => "Ready",
+        Phase::Starting => "Starting…",
         Phase::Recording => "Listening…",
         Phase::Transcribing => "Transcribing…",
     }

@@ -3,7 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Mode = "hold" | "toggle";
 export type Output = "paste" | "copy";
-export type Phase = "idle" | "recording" | "transcribing";
+export type Phase = "idle" | "starting" | "recording" | "transcribing";
 
 export interface Settings {
   shortcut: string[];
@@ -12,6 +12,8 @@ export interface Settings {
   output: Output;
   startAtLogin: boolean;
   showOverlay: boolean;
+  instantStart: boolean;
+  startSound: boolean;
 }
 
 export interface ModelStatus {

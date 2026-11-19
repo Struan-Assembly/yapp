@@ -33,6 +33,10 @@ pub struct Settings {
     pub output: Output,
     pub start_at_login: bool,
     pub show_overlay: bool,
+    /// Keep the microphone open so recording starts with no delay.
+    pub instant_start: bool,
+    /// Play a short tone when the microphone is live.
+    pub start_sound: bool,
 }
 
 impl Default for Settings {
@@ -44,6 +48,8 @@ impl Default for Settings {
             output: Output::Paste,
             start_at_login: false,
             show_overlay: true,
+            instant_start: false,
+            start_sound: false,
         }
     }
 }

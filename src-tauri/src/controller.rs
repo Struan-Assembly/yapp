@@ -1,6 +1,7 @@
 //! The dictation loop: hotkey -> record -> trim -> transcribe -> paste.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,7 @@ use crate::hotkey::{Hotkey, HotkeyEvent};
 use crate::recorder::Recorder;
 use crate::settings::{self, Mode, Settings};
 use crate::tray::Tray;
-use crate::{models, paste, permissions};
+use crate::{models, paste, permissions, sound};
 
 /// Presses shorter than this in hold mode are treated as accidental.
 const MIN_HOLD: Duration = Duration::from_millis(250);
@@ -21,6 +22,8 @@ const MIN_HOLD: Duration = Duration::from_millis(250);
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
     Idle,
+    /// Shortcut pressed, microphone opening.
+    Starting,
     Recording,
     Transcribing,
 }
@@ -55,6 +58,7 @@ pub struct Controller {
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
     pub hotkey: OnceLock<Hotkey>,
     pub tray: OnceLock<Tray>,
+    events: OnceLock<Sender<HotkeyEvent>>,
 }
 
 impl Controller {
@@ -79,7 +83,37 @@ impl Controller {
             cancel_download: Mutex::new(None),
             hotkey: OnceLock::new(),
             tray: OnceLock::new(),
+            events: OnceLock::new(),
         })
+    }
+
+    /// Starts the worker that handles hotkey events. Opening the microphone
+    /// can block, so it must not run on the keyboard hook thread.
+    pub fn start(self: &Arc<Self>) {
+        let (tx, rx) = channel::<HotkeyEvent>();
+        let _ = self.events.set(tx);
+        let this = self.clone();
+        std::thread::Builder::new()
+            .name("yapp-controller".into())
+            .spawn(move || {
+                for event in rx {
+                    this.handle(event);
+                }
+            })
+            .expect("spawn controller thread");
+        self.apply_mic_mode();
+    }
+
+    /// Called from the hotkey thread; returns immediately.
+    pub fn on_hotkey(&self, event: HotkeyEvent) {
+        if let Some(tx) = self.events.get() {
+            let _ = tx.send(event);
+        }
+    }
+
+    fn apply_mic_mode(&self) {
+        let s = self.settings.lock().unwrap().clone();
+        self.recorder.keep_open(s.instant_start, s.microphone);
     }
 
     pub fn settings(&self) -> Settings {
@@ -92,6 +126,7 @@ impl Controller {
             h.set_shortcut(new.shortcut.clone());
         }
         *self.settings.lock().unwrap() = new;
+        self.apply_mic_mode();
         self.emit_state(None);
         Ok(())
     }
@@ -100,7 +135,7 @@ impl Controller {
         *self.phase.lock().unwrap()
     }
 
-    pub fn on_hotkey(self: &Arc<Self>, event: HotkeyEvent) {
+    fn handle(self: &Arc<Self>, event: HotkeyEvent) {
         let mode = self.settings.lock().unwrap().mode;
         match (event, mode, self.phase()) {
             (HotkeyEvent::Pressed, _, Phase::Idle) => self.start_recording(),
@@ -117,13 +152,22 @@ impl Controller {
             self.emit_state(Some("Download the speech model to start dictating.".into()));
             return;
         }
-        let mic = self.settings.lock().unwrap().microphone.clone();
+        let (mic, beep) = {
+            let s = self.settings.lock().unwrap();
+            (s.microphone.clone(), s.start_sound)
+        };
+        // Show the overlay right away; it turns live once audio flows.
+        *self.started.lock().unwrap() = Some(Instant::now());
+        self.set_phase(Phase::Starting);
         if let Err(e) = self.recorder.start(mic) {
+            self.set_phase(Phase::Idle);
             self.emit_state(Some(format!("Couldn't open the microphone: {e:#}")));
             return;
         }
-        *self.started.lock().unwrap() = Some(Instant::now());
         self.set_phase(Phase::Recording);
+        if beep {
+            sound::play_start();
+        }
         self.spawn_level_meter();
         // Warm the engine while the user talks.
         self.ensure_engine_async();

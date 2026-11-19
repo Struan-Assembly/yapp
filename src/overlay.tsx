@@ -38,11 +38,14 @@ function Overlay() {
     <div className="pill-wrap">
       <div className={`pill ${kind} ${visible ? "visible" : ""}`} role="status" aria-live="polite">
         <span className="caret" />
-        {kind === "recording" && (
+        {(kind === "recording" || kind === "starting") && (
           <>
             <span className="bars" aria-hidden="true">
               {BAR_WEIGHTS.map((w, i) => (
-                <span key={i} style={{ height: `${4 + Math.min(1, level * 1.6) * w * 14}px` }} />
+                <span
+                  key={i}
+                  style={{ height: `${4 + (kind === "recording" ? Math.min(1, level * 1.6) : 0) * w * 14}px` }}
+                />
               ))}
             </span>
             <span>Listening</span>
