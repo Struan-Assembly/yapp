@@ -25,6 +25,7 @@ export interface Settings {
   /** Styles picked for apps, over the built-in ones. */
   appStyles: AppStyle[];
   saveRecordings: boolean;
+  micChecked: boolean;
 }
 
 export interface AppStyle {

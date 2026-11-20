@@ -200,7 +200,7 @@ export function App() {
   }
 
   const needsAccess = perms.needsAccessibility && !perms.accessibility;
-  const setupDone = model.installed && !needsAccess;
+  const setupDone = model.installed && !needsAccess && settings.micChecked;
   const openSetting = (id: string) => {
     focusAfterNav.current = id;
     setPage("settings");
@@ -285,7 +285,11 @@ export function App() {
                     onShortcut={(shortcut) => save({ shortcut })}
                   />
                 ) : (
-                  <SetupStage model={model} perms={perms} />
+                  <SetupStage
+                    model={model}
+                    perms={perms}
+                    onMicChecked={() => save({ micChecked: true })}
+                  />
                 )}
                 <History
                   entries={history}
@@ -601,13 +605,19 @@ function Stage(props: { settings: Settings; phase: Phase; mac: boolean; onShortc
 }
 
 /** The top of the page until Yapp can run: the steps left to do. */
-function SetupStage({ model, perms }: { model: ModelStatus; perms: Permissions }) {
-  const steps = perms.needsAccessibility ? 2 : 1;
+function SetupStage(props: {
+  model: ModelStatus;
+  perms: Permissions;
+  onMicChecked: () => void;
+}) {
+  const { model, perms } = props;
+  const steps = perms.needsAccessibility ? 3 : 2;
+  const accessDone = !perms.needsAccessibility || perms.accessibility;
   const pct = model.total > 0 ? (model.downloaded / model.total) * 100 : 0;
   return (
     <section className="stage setup" aria-label="Get started">
       <h1 className="stage-title">
-        {steps === 2 ? "Two steps, then just talk" : "One step, then just talk"}
+        {steps === 3 ? "Three steps, then just talk" : "Two steps, then just talk"}
         <span className="caret" aria-hidden="true" />
       </h1>
       <ol className="steps">
@@ -665,6 +675,7 @@ function SetupStage({ model, perms }: { model: ModelStatus; perms: Permissions }
             )}
           </li>
         )}
+        <MicStep num={steps} current={model.installed && accessDone} onDone={props.onMicChecked} />
       </ol>
     </section>
   );
@@ -1104,8 +1115,9 @@ function meterPct(rms: number): number {
   return Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
 }
 
-/** A level meter for the microphone Yapp records from, with a plain verdict. */
-function MicTestRow() {
+/** Listens to the microphone for up to TEST_MS and judges the loudest level.
+ * `stopWhenGood` ends the test once a good level has lasted a few seconds. */
+function useMicTest(stopWhenGood = false) {
   const [testing, setTesting] = useState(false);
   const [level, setLevel] = useState(0);
   const [peak, setPeak] = useState<number | null>(null);
@@ -1117,23 +1129,26 @@ function MicTestRow() {
     setPeak(0);
     setStarted(Date.now());
     const begun = Date.now();
+    let best = 0;
     const poll = setInterval(() => {
       api.micLevel().then((l) => {
         setLevel(l);
         // The level is RMS times four, capped at 1.
-        setPeak((p) => Math.max(p ?? 0, l / 4));
+        best = Math.max(best, l / 4);
+        setPeak(best);
       });
-      if (Date.now() - begun > TEST_MS) setTesting(false);
+      const age = Date.now() - begun;
+      if (age > TEST_MS || (stopWhenGood && best >= GOOD_RMS && age > 3000)) setTesting(false);
     }, 60);
     return () => {
       clearInterval(poll);
       setLevel(0);
       api.micMonitor(false);
     };
-  }, [testing]);
+  }, [testing, stopWhenGood]);
 
-  let hint = "Talk for a few seconds to check that Yapp hears you clearly.";
-  let tone = "";
+  let hint: string | null = null;
+  let tone: "" | "good" | "meh" | "bad" = "";
   if (peak !== null) {
     const early = testing && Date.now() - started < 2500;
     if (testing && peak < QUIET_RMS && early) hint = "Say a sentence at your normal volume.";
@@ -1151,25 +1166,72 @@ function MicTestRow() {
       tone = "meh";
     }
   }
+  return { testing, setTesting, level, tried: peak !== null, hint, tone };
+}
 
+function Meter({ level }: { level: number }) {
+  return (
+    <div className="meter" aria-hidden="true">
+      <span style={{ width: `${meterPct(level / 4)}%` }} />
+      <i style={{ left: `${meterPct(GOOD_RMS)}%` }} />
+    </div>
+  );
+}
+
+/** A level meter for the microphone Yapp records from, with a plain verdict. */
+function MicTestRow() {
+  const mic = useMicTest();
   return (
     <div className="row">
       <div className="text">
         <div className="title">Test microphone</div>
-        <div className={`hint verdict ${tone}`} role="status">
-          {hint}
+        <div className={`hint verdict ${mic.tone}`} role="status">
+          {mic.hint ?? "Talk for a few seconds to check that Yapp hears you clearly."}
         </div>
       </div>
-      {testing && (
-        <div className="meter" aria-hidden="true">
-          <span style={{ width: `${meterPct(level / 4)}%` }} />
-          <i style={{ left: `${meterPct(GOOD_RMS)}%` }} />
-        </div>
-      )}
-      <button className="btn" onClick={() => setTesting((t) => !t)}>
-        {testing ? "Stop" : "Test"}
+      {mic.testing && <Meter level={mic.level} />}
+      <button className="btn" onClick={() => mic.setTesting((t) => !t)}>
+        {mic.testing ? "Stop" : "Test"}
       </button>
     </div>
+  );
+}
+
+/** The last Get started step: hear the user once, and say if the mic is too quiet. */
+function MicStep(props: { num: number; current: boolean; onDone: () => void }) {
+  const mic = useMicTest(true);
+  const heard = !mic.testing && (mic.tone === "good" || mic.tone === "meh");
+  return (
+    <li className={`step ${props.current ? "current" : ""}`}>
+      <span className="num">{props.num}</span>
+      <div className="text">
+        <div className="title">Check your microphone</div>
+        <div className={`hint verdict ${mic.tone}`} role="status">
+          {mic.hint ?? "Say a sentence, so Yapp can tell it hears you clearly."}
+        </div>
+      </div>
+      {mic.testing && <Meter level={mic.level} />}
+      {props.current &&
+        (heard ? (
+          <button className="btn on-stage primary" onClick={props.onDone}>
+            Done
+          </button>
+        ) : (
+          <>
+            {mic.tried && !mic.testing && (
+              <button className="btn on-stage" onClick={props.onDone}>
+                Skip
+              </button>
+            )}
+            <button
+              className={`btn on-stage ${mic.testing ? "" : "primary"}`}
+              onClick={() => mic.setTesting((t) => !t)}
+            >
+              {mic.testing ? "Stop" : mic.tried ? "Try again" : "Test"}
+            </button>
+          </>
+        ))}
+    </li>
   );
 }
 

@@ -52,6 +52,8 @@ pub struct Settings {
     pub app_styles: Vec<AppStyle>,
     /// Keep each recording and its text in the test lab folder.
     pub save_recordings: bool,
+    /// The microphone check in Get started is done or skipped.
+    pub mic_checked: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -104,6 +106,7 @@ impl Default for Settings {
             match_app_style: true,
             app_styles: Vec::new(),
             save_recordings: false,
+            mic_checked: false,
         }
     }
 }

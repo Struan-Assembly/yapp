@@ -1524,6 +1524,26 @@ body.overlay {
   color: var(--coral-ink);
 }
 
+/* The same meter and verdicts on the teal stage, in Get started. */
+.stage .meter {
+  background: var(--on-well);
+}
+
+.stage .meter span,
+.stage .meter i {
+  background: var(--on);
+}
+
+.stage .verdict.good {
+  color: var(--on);
+}
+
+.stage .verdict.meh,
+.stage .verdict.bad {
+  color: var(--on);
+  font-weight: var(--fw-title);
+}
+
 /* Styles page. */
 
 .group.dim {
