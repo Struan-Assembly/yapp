@@ -238,9 +238,7 @@ export function App() {
                 <section className="group">
                   <h2>Dictation</h2>
                   <div className="card">
-                    {!setupDone && (
-                      <ShortcutRow keys={settings.shortcut} mac={mac} onChange={(shortcut) => save({ shortcut })} />
-                    )}
+                    <ShortcutRow keys={settings.shortcut} mac={mac} onChange={(shortcut) => save({ shortcut })} />
                     <div className="row">
                       <div className="text">
                         <div className="title">Mode</div>
@@ -970,7 +968,7 @@ function History(props: {
   );
 }
 
-/** Shortcut row for the settings list, shown while setup isn't finished. */
+/** Shortcut row for the settings list, always the first row of Dictation. */
 function ShortcutRow(props: { keys: string[]; mac: boolean; onChange: (keys: string[]) => void }) {
   const capture = useShortcutCapture(props.onChange);
   return (

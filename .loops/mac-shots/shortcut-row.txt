@@ -1,0 +1,6 @@
+# Settings before setup: one Shortcut row.
+waitfor Get started
+click Settings
+waitfor Dictation
+wait 800
+shot mac-settings-shortcut
