@@ -1,0 +1,183 @@
+//! Saves and restores the whole system clipboard (every format the platform
+//! offers), and tells whether the clipboard changed since a point in time.
+//! Paste mode uses it so a copied image, file list or formatted text survives
+//! a dictation.
+
+/// A copy of everything that was on the clipboard.
+pub struct Saved {
+    #[cfg(target_os = "macos")]
+    items: Vec<Vec<(String, Vec<u8>)>>,
+    #[cfg(windows)]
+    formats: Vec<(u32, Vec<u8>)>,
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use objc2::rc::Retained;
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSData, NSString};
+
+    use super::Saved;
+
+    pub fn save() -> Saved {
+        let pb = NSPasteboard::generalPasteboard();
+        let mut items = Vec::new();
+        if let Some(list) = pb.pasteboardItems() {
+            for item in list.iter() {
+                let mut entries = Vec::new();
+                for kind in item.types().iter() {
+                    if let Some(data) = item.dataForType(&kind) {
+                        entries.push((kind.to_string(), data.to_vec()));
+                    }
+                }
+                if !entries.is_empty() {
+                    items.push(entries);
+                }
+            }
+        }
+        Saved { items }
+    }
+
+    pub fn restore(saved: &Saved) {
+        let pb = NSPasteboard::generalPasteboard();
+        let objects: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = saved
+            .items
+            .iter()
+            .map(|entries| {
+                let item = NSPasteboardItem::new();
+                for (kind, bytes) in entries {
+                    item.setData_forType(&NSData::with_bytes(bytes), &NSString::from_str(kind));
+                }
+                ProtocolObject::from_retained(item)
+            })
+            .collect();
+        pb.clearContents();
+        if !objects.is_empty() {
+            pb.writeObjects(&NSArray::from_retained_slice(&objects));
+        }
+    }
+
+    pub fn change_token() -> u64 {
+        NSPasteboard::generalPasteboard().changeCount() as u64
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::time::Duration;
+
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+        GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+
+    use super::Saved;
+
+    /// Formats whose handle is not global memory (bitmaps, palettes, metafiles,
+    /// display formats, GDI objects). Windows rebuilds bitmaps from CF_DIB.
+    fn is_memory_format(f: u32) -> bool {
+        !matches!(f, 2 | 3 | 9 | 14 | 0x80..=0x8F | 0x0300..=0x03FF)
+    }
+
+    /// Opens the clipboard, retrying briefly because another app may hold it.
+    fn open() -> bool {
+        for _ in 0..10 {
+            if unsafe { OpenClipboard(None) }.is_ok() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    pub fn save() -> Saved {
+        let mut formats = Vec::new();
+        if open() {
+            let mut f = 0u32;
+            loop {
+                f = unsafe { EnumClipboardFormats(f) };
+                if f == 0 {
+                    break;
+                }
+                if !is_memory_format(f) {
+                    continue;
+                }
+                let Ok(handle) = (unsafe { GetClipboardData(f) }) else { continue };
+                let hg = HGLOBAL(handle.0);
+                let size = unsafe { GlobalSize(hg) };
+                if size == 0 {
+                    continue;
+                }
+                let ptr = unsafe { GlobalLock(hg) } as *const u8;
+                if ptr.is_null() {
+                    continue;
+                }
+                let bytes = unsafe { std::slice::from_raw_parts(ptr, size) }.to_vec();
+                let _ = unsafe { GlobalUnlock(hg) };
+                formats.push((f, bytes));
+            }
+            let _ = unsafe { CloseClipboard() };
+        }
+        Saved { formats }
+    }
+
+    pub fn restore(saved: &Saved) {
+        if !open() {
+            return;
+        }
+        unsafe {
+            if EmptyClipboard().is_ok() {
+                for (f, bytes) in &saved.formats {
+                    let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { continue };
+                    let ptr = GlobalLock(hg) as *mut u8;
+                    if ptr.is_null() {
+                        continue;
+                    }
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+                    let _ = GlobalUnlock(hg);
+                    // On success the clipboard owns the memory.
+                    let _ = SetClipboardData(*f, Some(HANDLE(hg.0)));
+                }
+            }
+            let _ = CloseClipboard();
+        }
+    }
+
+    pub fn change_token() -> u64 {
+        unsafe { GetClipboardSequenceNumber() as u64 }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+mod imp {
+    use super::Saved;
+
+    pub fn save() -> Saved {
+        Saved {}
+    }
+    pub fn restore(_: &Saved) {}
+    pub fn change_token() -> u64 {
+        0
+    }
+}
+
+impl Saved {
+    /// Copies every item and format currently on the clipboard.
+    pub fn capture() -> Saved {
+        imp::save()
+    }
+
+    /// Puts the saved contents back, replacing what is there. An empty copy
+    /// leaves the clipboard empty.
+    pub fn restore(&self) {
+        imp::restore(self)
+    }
+}
+
+/// A number that changes whenever anything writes to the clipboard.
+pub fn change_token() -> u64 {
+    imp::change_token()
+}

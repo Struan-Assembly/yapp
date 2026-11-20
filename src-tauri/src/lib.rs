@@ -1,3 +1,4 @@
+mod clipboard;
 mod controller;
 mod history;
 mod hotkey;
