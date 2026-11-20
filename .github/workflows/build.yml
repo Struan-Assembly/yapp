@@ -1,8 +1,14 @@
 name: Build
 
-# Manual builds for macOS (Apple Silicon) and Windows x64. Installers are
-# attached to a draft prerelease named after the run.
-on: workflow_dispatch
+# Builds for macOS (Apple Silicon) and Windows x64.
+# - A pushed version tag (v0.2.0, made by Loops' release with `npm version`)
+#   publishes Release "Yapp 0.2.0" with the installers.
+# - A manual run attaches test installers to a draft prerelease "Build N".
+# Ordinary pushes to main build nothing, to save build minutes.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -13,18 +19,35 @@ jobs:
     outputs:
       id: ${{ steps.create.outputs.result }}
     steps:
+      - uses: actions/checkout@v4
       - id: create
         uses: actions/github-script@v7
         with:
           script: |
+            const tagged = context.ref.startsWith("refs/tags/v");
+            let release;
+            if (tagged) {
+              const tag = context.ref.slice("refs/tags/".length);
+              const version = require("./package.json").version;
+              if (tag !== `v${version}`) {
+                core.setFailed(`Tag ${tag} doesn't match package.json version ${version}`);
+                return;
+              }
+              // Stays a draft until both installers are attached.
+              release = { tag_name: tag, name: `Yapp ${version}`, draft: true, prerelease: false };
+            } else {
+              release = {
+                tag_name: `build-${context.runNumber}`,
+                target_commitish: context.sha,
+                name: `Build ${context.runNumber}`,
+                draft: true,
+                prerelease: true,
+              };
+            }
             const { data } = await github.rest.repos.createRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              tag_name: `build-${context.runNumber}`,
-              target_commitish: context.sha,
-              name: `Build ${context.runNumber}`,
-              draft: true,
-              prerelease: true,
+              ...release,
             });
             return data.id;
 
@@ -62,3 +85,18 @@ jobs:
         with:
           releaseId: ${{ needs.release.outputs.id }}
           args: ${{ matrix.args }}
+
+  publish:
+    needs: [release, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: Number("${{ needs.release.outputs.id }}"),
+              draft: false,
+            });
