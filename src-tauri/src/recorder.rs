@@ -44,6 +44,18 @@ const MAX_FIRST_AUDIO_MS: u64 = 15_000;
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// How often the microphone's presence is checked while idle.
 const HEALTH_CHECK: Duration = Duration::from_secs(2);
+/// Callback level (RMS) above which audio may be speech: -40 dBFS, the bar
+/// the silence trim uses for where speech starts and ends.
+const SPEECH_RMS: f32 = 0.01;
+
+static CLOCK: OnceLock<Instant> = OnceLock::new();
+/// When the microphone last heard sound at speech level, in ms since CLOCK.
+static LOUD_AT: AtomicU64 = AtomicU64::new(0);
+
+fn clock_ms() -> u64 {
+    CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
 /// Extra tries on the default microphone when opening fails, for example
 /// while the system is still switching devices after a disconnect.
 const RETRIES: u32 = 3;
@@ -216,6 +228,7 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn new() -> Self {
+        clock_ms();
         let (tx, rx) = channel::<Command>();
         let level = Arc::new(AtomicU32::new(0));
         let lost = Arc::new(AtomicBool::new(false));
@@ -291,6 +304,11 @@ impl Recorder {
     /// Recent input level, 0.0 to 1.0.
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    /// How long the microphone has heard nothing at speech level.
+    pub fn quiet_for(&self) -> Duration {
+        Duration::from_millis(clock_ms().saturating_sub(LOUD_AT.load(Ordering::Relaxed)))
     }
 
     /// True once if the microphone was lost during the current recording.
@@ -386,7 +404,9 @@ impl Worker {
     }
 
     /// Notices a microphone appearing or disappearing while nothing records.
-    /// A failure stays on show until an open works.
+    /// With instant start on, a failure stays on show until a reopen works.
+    /// With it off, nothing reopens the microphone until the next dictation,
+    /// which reports its own failure, so a past failure is cleared.
     fn check_health(&mut self) {
         // The default input device can exist with no inputs (seen on a Mac
         // with no microphone), so count the devices that have inputs.
@@ -395,6 +415,9 @@ impl Worker {
         match (present, cur) {
             (false, _) => self.set_health(MicHealth::NoDevice),
             (true, MicHealth::NoDevice) => self.set_health(MicHealth::Working),
+            (true, MicHealth::Failed(_)) if !self.keep_open && !self.capturing() => {
+                self.set_health(MicHealth::Working)
+            }
             _ => {}
         }
     }
@@ -732,6 +755,9 @@ where
                 }
                 let rms = (sum / mono.len() as f32).sqrt();
                 level.store((rms * 4.0).min(1.0).to_bits(), Ordering::Relaxed);
+                if rms > SPEECH_RMS {
+                    LOUD_AT.store(clock_ms().max(1), Ordering::Relaxed);
+                }
                 if let Ok(mut b) = shared.buffers.lock() {
                     if b.capturing {
                         b.samples.extend_from_slice(&mono);

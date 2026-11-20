@@ -125,22 +125,23 @@ pub fn trim_silence(samples: &[f32], rate: u32, min_speech_ms: u32) -> Option<Ve
     }
     let levels: Vec<f32> = samples.chunks(frame).map(rms).collect();
 
-    // Noise floor: a low percentile of frame levels. When speech fills the
-    // whole recording that percentile is speech, not noise, so the threshold
-    // is capped: anything louder than -40 dBFS counts as speech, which keeps a
-    // quiet first or last word.
+    // Noise floor: a low percentile of frame levels. Whether there is speech
+    // at all is judged against it, so a noisy room with nobody talking is
+    // dropped instead of sent to the model.
     let mut sorted = levels.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let floor = sorted[sorted.len() / 10];
-    let threshold = (floor * 3.0).clamp(0.006, 0.01);
-
-    let voiced: Vec<bool> = levels.iter().map(|&l| l > threshold).collect();
-    let speech_frames = voiced.iter().filter(|&&v| v).count();
+    let speech = (floor * 3.0).max(0.006);
+    let speech_frames = levels.iter().filter(|&&l| l > speech).count();
     if (speech_frames * 20) < min_speech_ms as usize {
         return None;
     }
-    let first = voiced.iter().position(|&v| v)?;
-    let last = voiced.iter().rposition(|&v| v)?;
+    // Where speech starts and ends uses a lower bar, capped at -40 dBFS: when
+    // speech fills the whole recording the floor is speech, not noise, and a
+    // quiet first or last word must not be cut.
+    let edge = speech.min(0.01);
+    let first = levels.iter().position(|&l| l > edge)?;
+    let last = levels.iter().rposition(|&l| l > edge)?;
 
     let pad = (rate as usize * 250) / 1000;
     let start = (first * frame).saturating_sub(pad);
@@ -198,6 +199,20 @@ mod tests {
         assert!(secs > 1.0 && secs < 1.6, "kept {secs}s");
 
         assert!(trim_silence(&vec![0.0005f32; rate as usize * 2], rate, 200).is_none());
+    }
+
+    #[test]
+    fn trim_drops_a_noisy_room_with_nobody_talking() {
+        // Steady noise around -36 dBFS, above the edge bar but with no speech in it.
+        let mut x: u32 = 1;
+        let noise: Vec<f32> = (0..32_000)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (x >> 8) as f32 / (1u32 << 24) as f32 * 0.054 - 0.027
+            })
+            .collect();
+        assert!(rms(&noise) > 0.01);
+        assert!(trim_silence(&noise, 16_000, 200).is_none());
     }
 
     #[test]

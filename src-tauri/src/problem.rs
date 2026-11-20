@@ -59,7 +59,8 @@ pub fn find(i: &Inputs) -> Option<Problem> {
         return Problem::new("Accessibility is off. Open Settings to allow it.", true);
     }
     match i.hotkey {
-        Health::Failed(_) => return Problem::new("Shortcut not working. Restart Yapp.", false),
+        // Both keep retrying on their own.
+        Health::Failed(_) => return Problem::new("Shortcut not working. Reconnecting.", false),
         Health::Reinstalling if i.hotkey_for >= SHOW_AFTER => {
             return Problem::new("Shortcut not working. Reconnecting.", false)
         }

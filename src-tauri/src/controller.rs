@@ -26,6 +26,9 @@ const MIN_HOLD: Duration = Duration::from_millis(250);
 /// while saying the last syllable. On fixture WAVs, cutting 250 ms off the end
 /// of speech lost the last word.
 const TAIL: Duration = Duration::from_millis(250);
+/// When the microphone has heard nothing at speech level for this long at
+/// release, the user already finished and the tail is skipped.
+const QUIET_AT_RELEASE: Duration = Duration::from_millis(200);
 
 /// Work for the controller thread.
 enum Event {
@@ -324,8 +327,8 @@ impl Controller {
         };
         match (event, mode, self.phase()) {
             (HotkeyEvent::Pressed, _, Phase::Idle) => self.start_recording(),
-            (HotkeyEvent::Pressed, Mode::Toggle, Phase::Recording) => self.finish_recording(TAIL),
-            (HotkeyEvent::Released, Mode::Hold, Phase::Recording) => self.finish_recording(TAIL),
+            (HotkeyEvent::Pressed, Mode::Toggle, Phase::Recording) => self.finish_recording(self.tail()),
+            (HotkeyEvent::Released, Mode::Hold, Phase::Recording) => self.finish_recording(self.tail()),
             (HotkeyEvent::Cancelled, _, Phase::Recording) => self.cancel_recording(),
             _ => {}
         }
@@ -369,6 +372,16 @@ impl Controller {
     fn cancel_recording(&self) {
         let _ = self.recorder.stop();
         self.set_phase(Phase::Idle);
+    }
+
+    /// The tail to record after release: none when the user already stopped
+    /// talking, so only dictations cut off mid-word wait for it.
+    fn tail(&self) -> Duration {
+        if self.recorder.quiet_for() >= QUIET_AT_RELEASE {
+            Duration::ZERO
+        } else {
+            TAIL
+        }
     }
 
     /// Stops after `tail` more audio and transcribes. Presses during the tail
