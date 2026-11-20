@@ -2,12 +2,14 @@ mod clipboard;
 mod controller;
 mod history;
 mod hotkey;
+mod logging;
 mod models;
 mod paste;
 mod permissions;
 mod recorder;
 mod settings;
 mod sound;
+mod system_events;
 mod tray;
 
 use std::sync::Arc;
@@ -55,6 +57,13 @@ fn download_model(ctl: Ctl) {
 #[tauri::command]
 fn cancel_download(ctl: Ctl) {
     ctl.cancel_download();
+}
+
+/// Whether the global shortcut can be heard: working, reinstalling, or
+/// failed with a reason.
+#[tauri::command]
+fn hotkey_health(ctl: Ctl) -> hotkey::Health {
+    ctl.hotkey_health()
 }
 
 #[tauri::command]
@@ -190,6 +199,10 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let handle = app.handle().clone();
+            if let Ok(dir) = app.path().app_log_dir() {
+                logging::init(&dir);
+            }
+            system_events::start();
             let ctl = Controller::new(handle.clone());
             app.manage(ctl.clone());
             ctl.start();
@@ -213,8 +226,11 @@ pub fn run() {
                 ctl.seed_history();
             }
             let hk = {
-                let ctl = ctl.clone();
-                hotkey::Hotkey::start(Arc::new(move |e| ctl.on_hotkey(e)))
+                let (ctl, health) = (ctl.clone(), ctl.clone());
+                hotkey::Hotkey::start(
+                    Arc::new(move |e| ctl.on_hotkey(e)),
+                    Arc::new(move |h| health.on_hotkey_health(h)),
+                )
             };
             hk.set_shortcut(ctl.settings().shortcut);
             let _ = ctl.hotkey.set(hk);
@@ -257,6 +273,7 @@ pub fn run() {
             set_shortcut_capture,
             platform,
             window_material,
+            hotkey_health,
             get_history,
             copy_history_item,
             clear_history,

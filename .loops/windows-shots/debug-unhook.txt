@@ -1,0 +1,11 @@
+waitfor Download
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+shot win-debug-unhook

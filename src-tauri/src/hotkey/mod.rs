@@ -1,9 +1,19 @@
 //! Global hotkey listener. Each platform feeds raw key transitions into a
 //! [`Matcher`], which turns them into press, release and cancel events for the
 //! configured shortcut. Supports modifier-only shortcuts such as Right Option.
+//!
+//! The operating system can drop the listener without telling Yapp (Windows
+//! removes a slow keyboard hook, macOS disables a slow event tap or loses it
+//! with the Accessibility permission). Each platform watches for that and
+//! reinstalls it, reporting a [`Health`] the controller can show.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::system_events::{self, SystemEvent};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -20,6 +30,92 @@ pub enum HotkeyEvent {
 }
 
 pub type Handler = Arc<dyn Fn(HotkeyEvent) + Send + Sync>;
+
+/// Whether the shortcut can be heard right now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", content = "reason", rename_all = "lowercase")]
+pub enum Health {
+    Working,
+    /// The listener is being installed or reinstalled.
+    Reinstalling,
+    /// The listener could not be installed, with a reason for the user.
+    Failed(String),
+}
+
+/// What a platform listener just did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    Reinstalling,
+    Installed,
+    Failed(String),
+}
+
+impl Health {
+    pub fn next(&self, step: &Step) -> Health {
+        match (self, step) {
+            (_, Step::Installed) => Health::Working,
+            (_, Step::Failed(reason)) => Health::Failed(reason.clone()),
+            // Retries after a failure keep the failure on show until one
+            // works, so the state doesn't flicker on every attempt.
+            (Health::Failed(reason), Step::Reinstalling) => Health::Failed(reason.clone()),
+            (_, Step::Reinstalling) => Health::Reinstalling,
+        }
+    }
+}
+
+pub type HealthHandler = Arc<dyn Fn(Health) + Send + Sync>;
+
+/// The listener's health, shared by the platform code that reports steps.
+pub struct Status {
+    health: Mutex<Health>,
+    on_change: HealthHandler,
+}
+
+impl Status {
+    fn new(on_change: HealthHandler) -> Self {
+        Self { health: Mutex::new(Health::Reinstalling), on_change }
+    }
+
+    pub fn report(&self, step: Step) {
+        let changed = {
+            let mut health = self.health.lock().unwrap();
+            let next = health.next(&step);
+            if next == *health {
+                None
+            } else {
+                *health = next.clone();
+                Some(next)
+            }
+        };
+        if let Some(h) = changed {
+            log::info!("shortcut health: {h:?}");
+            (self.on_change)(h);
+        }
+    }
+}
+
+/// Delays between retries after the listener fails to install: doubling
+/// from one second, capped at a minute.
+#[derive(Default)]
+pub struct Backoff {
+    failures: u32,
+}
+
+impl Backoff {
+    const FIRST: Duration = Duration::from_secs(1);
+    const MAX: Duration = Duration::from_secs(60);
+
+    /// Records a failure and returns how long to wait before the next try.
+    pub fn failed(&mut self) -> Duration {
+        let delay = Self::FIRST.saturating_mul(1 << self.failures.min(16)).min(Self::MAX);
+        self.failures = self.failures.saturating_add(1);
+        delay
+    }
+
+    pub fn reset(&mut self) {
+        self.failures = 0;
+    }
+}
 
 const MODIFIERS: [&str; 8] = [
     "ShiftLeft",
@@ -103,6 +199,14 @@ impl Matcher {
         }
         false
     }
+
+    /// Forgets every held key and ends a press in progress without firing
+    /// events. For when the user leaves the session: lock, sleep or a user
+    /// switch hand the keyboard elsewhere, and the releases never arrive.
+    pub fn reset(&mut self) {
+        self.down.clear();
+        self.active = false;
+    }
 }
 
 /// Handle to the running listener.
@@ -112,8 +216,9 @@ pub struct Hotkey {
 }
 
 impl Hotkey {
-    /// Starts the platform listener on its own thread.
-    pub fn start(handler: Handler) -> Self {
+    /// Starts the platform listener on its own thread. `on_health` is called
+    /// whenever the listener's health changes.
+    pub fn start(handler: Handler, on_health: HealthHandler) -> Self {
         #[cfg(target_os = "macos")]
         let probe: Probe = macos::is_down;
         #[cfg(windows)]
@@ -121,18 +226,32 @@ impl Hotkey {
         #[cfg(not(any(target_os = "macos", windows)))]
         let probe: Probe = |_| None;
         let matcher = Arc::new(Mutex::new(Matcher::new(handler, probe)));
-        let feed = {
+        let status = Arc::new(Status::new(on_health));
+        let feed = Feed(matcher.clone());
+        {
             let matcher = matcher.clone();
-            Arc::new(move |key: &str, pressed: bool| -> bool {
-                matcher.lock().map(|mut m| m.on_key(key, pressed)).unwrap_or(false)
-            })
-        };
+            system_events::subscribe(move |event: SystemEvent| {
+                // Keys pressed on the lock screen or in another session are
+                // never seen here, so start clean both ways.
+                if let Ok(mut m) = matcher.lock() {
+                    m.reset();
+                }
+                #[cfg(target_os = "macos")]
+                macos::on_system_event(event);
+                #[cfg(windows)]
+                windows::on_system_event(event);
+                #[cfg(not(any(target_os = "macos", windows)))]
+                let _ = event;
+            });
+        }
         #[cfg(target_os = "macos")]
-        macos::spawn(feed);
+        macos::spawn(feed, status.clone());
         #[cfg(windows)]
-        windows::spawn(feed);
+        windows::spawn(feed, status.clone());
         #[cfg(not(any(target_os = "macos", windows)))]
         let _ = feed;
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = status;
         Self { matcher }
     }
 
@@ -152,8 +271,24 @@ impl Hotkey {
     }
 }
 
-/// Signature for platform listeners: (key code name, pressed) -> swallow.
-pub type Feed = Arc<dyn Fn(&str, bool) -> bool + Send + Sync>;
+/// What platform listeners feed key transitions into.
+#[derive(Clone)]
+pub struct Feed(Arc<Mutex<Matcher>>);
+
+impl Feed {
+    /// Feeds one key transition (key code name, pressed). Returns true when
+    /// the event should be swallowed.
+    pub fn key(&self, key: &str, pressed: bool) -> bool {
+        self.0.lock().map(|mut m| m.on_key(key, pressed)).unwrap_or(false)
+    }
+
+    /// Like [`Feed::key`], but returns None instead of waiting when the
+    /// matcher is busy on another thread.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn try_key(&self, key: &str, pressed: bool) -> Option<bool> {
+        self.0.try_lock().ok().map(|mut m| m.on_key(key, pressed))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -224,6 +359,48 @@ mod tests {
         m.on_key("ShiftLeft", true);
         m.on_key("ControlRight", true);
         assert!(log.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reset_drops_held_keys_the_system_cannot_vouch_for() {
+        let (mut m, log) = matcher(&["ControlRight"]);
+        // Held when the session locked; the probe can't tell (None).
+        m.on_key("ShiftLeft", true);
+        m.on_key("ControlRight", true);
+        m.reset();
+        m.on_key("ControlRight", true);
+        m.on_key("ControlRight", false);
+        assert_eq!(*log.lock().unwrap(), vec![HotkeyEvent::Pressed, HotkeyEvent::Released]);
+    }
+
+    #[test]
+    fn reset_ends_a_press_in_progress() {
+        let (mut m, log) = matcher(&["ControlLeft", "Space"]);
+        m.on_key("ControlLeft", true);
+        m.on_key("Space", true);
+        m.reset();
+        // The next press starts a new dictation instead of reading as a repeat.
+        m.on_key("ControlLeft", true);
+        m.on_key("Space", true);
+        assert_eq!(*log.lock().unwrap(), vec![HotkeyEvent::Pressed, HotkeyEvent::Pressed]);
+    }
+
+    #[test]
+    fn health_keeps_a_failure_on_show_while_retrying() {
+        let failed = Health::Failed("no hook".into());
+        assert_eq!(failed.next(&Step::Reinstalling), failed);
+        assert_eq!(failed.next(&Step::Installed), Health::Working);
+        assert_eq!(Health::Working.next(&Step::Reinstalling), Health::Reinstalling);
+        assert_eq!(Health::Reinstalling.next(&Step::Failed("x".into())), Health::Failed("x".into()));
+    }
+
+    #[test]
+    fn backoff_doubles_up_to_a_minute_and_resets() {
+        let mut b = Backoff::default();
+        let delays: Vec<u64> = (0..8).map(|_| b.failed().as_secs()).collect();
+        assert_eq!(delays, vec![1, 2, 4, 8, 16, 32, 60, 60]);
+        b.reset();
+        assert_eq!(b.failed().as_secs(), 1);
     }
 
     #[test]

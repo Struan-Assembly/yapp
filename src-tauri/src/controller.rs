@@ -12,9 +12,10 @@ use yapp_core::pipeline::{self, ms, Timings};
 use yapp_core::Engine;
 
 use crate::history::{Entry, History};
-use crate::hotkey::{Hotkey, HotkeyEvent};
+use crate::hotkey::{Health, Hotkey, HotkeyEvent};
 use crate::recorder::Recorder;
 use crate::settings::{self, Mode, Settings};
+use crate::system_events::{self, SystemEvent};
 use crate::tray::Tray;
 use crate::{models, paste, permissions, sound};
 
@@ -26,6 +27,8 @@ enum Event {
     Hotkey(HotkeyEvent),
     /// The microphone disconnected during a recording.
     MicLost,
+    System(SystemEvent),
+    HotkeyHealth(Health),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -83,6 +86,7 @@ pub struct Controller {
     model: Mutex<ModelStatus>,
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
     history: Mutex<History>,
+    hotkey_health: Mutex<Health>,
     pub hotkey: OnceLock<Hotkey>,
     pub tray: OnceLock<Tray>,
     events: OnceLock<Sender<Event>>,
@@ -109,6 +113,7 @@ impl Controller {
             }),
             cancel_download: Mutex::new(None),
             history: Mutex::new(History::default()),
+            hotkey_health: Mutex::new(Health::Reinstalling),
             hotkey: OnceLock::new(),
             tray: OnceLock::new(),
             events: OnceLock::new(),
@@ -129,6 +134,13 @@ impl Controller {
                 }
             })
             .expect("spawn controller thread");
+        let tx = self.events.get().cloned();
+        if let Some(tx) = tx {
+            let tx = Mutex::new(tx);
+            system_events::subscribe(move |e| {
+                let _ = tx.lock().unwrap().send(Event::System(e));
+            });
+        }
         self.apply_mic_mode();
     }
 
@@ -137,6 +149,19 @@ impl Controller {
         if let Some(tx) = self.events.get() {
             let _ = tx.send(Event::Hotkey(event));
         }
+    }
+
+    /// Called from the hotkey listener when its health changes; returns
+    /// immediately.
+    pub fn on_hotkey_health(&self, health: Health) {
+        if let Some(tx) = self.events.get() {
+            let _ = tx.send(Event::HotkeyHealth(health));
+        }
+    }
+
+    /// Whether the shortcut can be heard right now.
+    pub fn hotkey_health(&self) -> Health {
+        self.hotkey_health.lock().unwrap().clone()
     }
 
     fn apply_mic_mode(&self) {
@@ -174,6 +199,20 @@ impl Controller {
             // Keep what was captured before the disconnect.
             Event::MicLost if self.phase() == Phase::Recording => return self.finish_recording(),
             Event::MicLost => return,
+            Event::System(e) => {
+                // The user left: the shortcut's release will never arrive,
+                // and nobody is talking to Yapp.
+                if e.is_away() && self.phase() == Phase::Recording {
+                    log::info!("recording cancelled: {}", e.label());
+                    self.cancel_recording();
+                }
+                return;
+            }
+            Event::HotkeyHealth(h) => {
+                *self.hotkey_health.lock().unwrap() = h.clone();
+                let _ = self.app.emit("yapp://hotkey", h);
+                return;
+            }
         };
         match (event, mode, self.phase()) {
             (HotkeyEvent::Pressed, _, Phase::Idle) => self.start_recording(),

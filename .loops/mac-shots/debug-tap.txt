@@ -1,0 +1,9 @@
+waitfor Get started
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+shot mac-debug-tap

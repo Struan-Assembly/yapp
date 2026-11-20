@@ -1,26 +1,44 @@
 //! macOS listener: a Quartz event tap on keyboard events. Needs Accessibility
 //! permission. Retries until the permission is granted.
+//!
+//! macOS disables a tap whose callback is slow and stops delivering to it
+//! when Accessibility is revoked. The callback re-enables it on the disable
+//! events, and a checker asks CGEventTapIsEnabled on wake, unlock, session
+//! activate and every few seconds: a disabled tap is re-enabled, or recreated
+//! when it won't come back. With Accessibility off, the health reads failed
+//! with that reason and the tap waits for the permission.
 
-use std::sync::atomic::{AtomicPtr, Ordering};
-use std::time::Duration;
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use core_foundation::base::TCFType;
 use core_foundation::mach_port::CFMachPortRef;
-use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
+use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop, CFRunLoopRef, CFRunLoopStop};
 use core_graphics::event::{
     CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
     CallbackResult, EventField,
 };
 
-use super::Feed;
+use super::{Backoff, Feed, Status, Step};
+use crate::permissions;
+use crate::system_events::SystemEvent;
 
 extern "C" {
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+    fn CGEventTapIsEnabled(tap: CFMachPortRef) -> bool;
     fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
 }
 
 /// kCGEventSourceStateHIDSystemState: the hardware's view of the keyboard.
 const HID_SYSTEM_STATE: i32 = 1;
+
+/// How often the checker looks at the tap when nothing else asks it to.
+const CHECK_EVERY: Duration = Duration::from_secs(5);
+/// How often tap creation retries while Accessibility is off.
+const PERMISSION_POLL: Duration = Duration::from_secs(2);
+
+const NO_PERMISSION: &str = "Accessibility permission is off. Allow Yapp in System Settings.";
 
 /// Whether the key is physically held now.
 pub fn is_down(name: &str) -> Option<bool> {
@@ -28,21 +46,141 @@ pub fn is_down(name: &str) -> Option<bool> {
     Some(unsafe { CGEventSourceKeyState(HID_SYSTEM_STATE, code) })
 }
 
-/// The live tap, so the callback can re-enable it after a timeout.
-static TAP_PORT: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
-
-pub fn spawn(feed: Feed) {
-    std::thread::Builder::new()
-        .name("yapp-hotkey".into())
-        .spawn(move || loop {
-            run_tap(feed.clone());
-            // Tap creation fails until Accessibility is granted.
-            std::thread::sleep(Duration::from_secs(2));
-        })
-        .expect("spawn hotkey thread");
+/// The live tap's mach port and the run loop it runs on, as addresses. Both
+/// are cleared under the lock before the tap is released, so the checker
+/// never uses a freed port.
+#[derive(Default)]
+struct Live {
+    port: usize,
+    run_loop: usize,
 }
 
-fn run_tap(feed: Feed) {
+static LIVE: Mutex<Live> = Mutex::new(Live { port: 0, run_loop: 0 });
+static STATUS: OnceLock<Arc<Status>> = OnceLock::new();
+static CHECKS: OnceLock<Mutex<Sender<&'static str>>> = OnceLock::new();
+
+fn report(step: Step) {
+    if let Some(s) = STATUS.get() {
+        s.report(step);
+    }
+}
+
+pub fn spawn(feed: Feed, status: Arc<Status>) {
+    let _ = STATUS.set(status);
+    std::thread::Builder::new()
+        .name("yapp-hotkey".into())
+        .spawn(move || {
+            let mut backoff = Backoff::default();
+            loop {
+                let reason = if permissions::accessibility_granted() {
+                    let started = Instant::now();
+                    match run_tap(feed.clone()) {
+                        Ok(()) => {
+                            log::info!("event tap stopped; recreating");
+                            report(Step::Reinstalling);
+                            // A tap that dies at once must not spin the loop.
+                            if started.elapsed() < Duration::from_secs(1) {
+                                std::thread::sleep(backoff.failed());
+                            } else {
+                                backoff.reset();
+                            }
+                            continue;
+                        }
+                        Err(reason) => reason,
+                    }
+                } else {
+                    NO_PERMISSION
+                };
+                report(Step::Failed(reason.into()));
+                // Tap creation fails until Accessibility is granted; check
+                // again soon so a grant takes effect quickly.
+                let delay = if reason == NO_PERMISSION { PERMISSION_POLL } else { backoff.failed() };
+                if reason != NO_PERMISSION {
+                    log::error!("{reason}; retrying in {}s", delay.as_secs());
+                }
+                std::thread::sleep(delay);
+            }
+        })
+        .expect("spawn hotkey thread");
+
+    let (tx, rx) = channel::<&'static str>();
+    let _ = CHECKS.set(Mutex::new(tx));
+    std::thread::Builder::new()
+        .name("yapp-hotkey-check".into())
+        .spawn(move || loop {
+            let trigger = match rx.recv_timeout(CHECK_EVERY) {
+                Ok(trigger) => trigger,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => "idle check",
+                Err(_) => return,
+            };
+            check(trigger);
+        })
+        .expect("spawn hotkey check thread");
+
+    // Debug builds can disable the tap on purpose, the way macOS does after a
+    // timeout, to prove the checker notices.
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|a| a == "--debug-disable-tap") {
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(10));
+            let live = LIVE.lock().unwrap();
+            if live.port != 0 {
+                unsafe { CGEventTapEnable(live.port as CFMachPortRef, false) };
+                log::warn!("debug: event tap disabled on purpose (--debug-disable-tap)");
+            }
+        });
+    }
+}
+
+/// Checks the tap when the user comes back to the session.
+pub fn on_system_event(event: SystemEvent) {
+    let trigger = match event {
+        SystemEvent::Wake => "wake from sleep",
+        SystemEvent::Unlock => "unlock",
+        SystemEvent::SessionActive => "session switched back",
+        _ => return,
+    };
+    if let Some(tx) = CHECKS.get() {
+        let _ = tx.lock().unwrap().send(trigger);
+    }
+}
+
+/// Re-enables a disabled tap, or stops its run loop so the tap thread makes
+/// a new one.
+fn check(trigger: &str) {
+    let live = LIVE.lock().unwrap();
+    if live.port == 0 {
+        // No tap: the tap thread is already retrying and reporting why.
+        return;
+    }
+    let port = live.port as CFMachPortRef;
+    if !permissions::accessibility_granted() {
+        // A tap can still read as enabled after the permission is revoked,
+        // but it hears nothing. Drop it and wait for the permission.
+        log::warn!("event tap unusable ({trigger}): Accessibility permission was revoked");
+        report(Step::Failed(NO_PERMISSION.into()));
+        unsafe { CFRunLoopStop(live.run_loop as CFRunLoopRef) };
+        return;
+    }
+    if unsafe { CGEventTapIsEnabled(port) } {
+        if trigger != "idle check" {
+            log::info!("event tap checked ({trigger}): enabled");
+        }
+        return;
+    }
+    report(Step::Reinstalling);
+    unsafe { CGEventTapEnable(port, true) };
+    if unsafe { CGEventTapIsEnabled(port) } {
+        log::info!("event tap was disabled; re-enabled ({trigger})");
+        report(Step::Installed);
+    } else {
+        log::warn!("event tap was disabled and won't re-enable ({trigger}); recreating");
+        unsafe { CFRunLoopStop(live.run_loop as CFRunLoopRef) };
+    }
+}
+
+/// Runs one tap until its run loop stops. Err when the tap can't be made.
+fn run_tap(feed: Feed) -> Result<(), &'static str> {
     let own_pid = std::process::id() as i64;
     let tap = CGEventTap::new(
         CGEventTapLocation::HID,
@@ -52,9 +190,10 @@ fn run_tap(feed: Feed) {
         move |_proxy, etype, event| {
             match etype {
                 CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
-                    let port = TAP_PORT.load(Ordering::SeqCst);
-                    if !port.is_null() {
+                    let port = LIVE.lock().unwrap().port;
+                    if port != 0 {
                         unsafe { CGEventTapEnable(port as CFMachPortRef, true) };
+                        log::warn!("event tap disabled by the system ({etype:?}); re-enabled");
                     }
                     return CallbackResult::Keep;
                 }
@@ -77,7 +216,7 @@ fn run_tap(feed: Feed) {
                 },
                 _ => return CallbackResult::Keep,
             };
-            if feed(name, pressed) {
+            if feed.key(name, pressed) {
                 CallbackResult::Drop
             } else {
                 CallbackResult::Keep
@@ -85,16 +224,24 @@ fn run_tap(feed: Feed) {
         },
     );
     let Ok(tap) = tap else {
-        return;
+        return Err("Couldn't create the keyboard event tap");
     };
     let Ok(source) = tap.mach_port().create_runloop_source(0) else {
-        return;
+        return Err("Couldn't attach the keyboard event tap");
     };
-    TAP_PORT.store(tap.mach_port().as_concrete_TypeRef() as *mut _, Ordering::SeqCst);
-    CFRunLoop::get_current().add_source(&source, unsafe { kCFRunLoopCommonModes });
+    let run_loop = CFRunLoop::get_current();
+    run_loop.add_source(&source, unsafe { kCFRunLoopCommonModes });
     tap.enable();
+    *LIVE.lock().unwrap() = Live {
+        port: tap.mach_port().as_concrete_TypeRef() as usize,
+        run_loop: run_loop.as_concrete_TypeRef() as usize,
+    };
+    log::info!("event tap installed");
+    report(Step::Installed);
     CFRunLoop::run_current();
-    TAP_PORT.store(std::ptr::null_mut(), Ordering::SeqCst);
+    *LIVE.lock().unwrap() = Live::default();
+    run_loop.remove_source(&source, unsafe { kCFRunLoopCommonModes });
+    Ok(())
 }
 
 /// Device-specific modifier bits in CGEventFlags (from IOKit's NX_DEVICE* masks).
