@@ -1,0 +1,4 @@
+waitfor Get started
+click Styles
+waitfor How each style writes
+shot mac-styles

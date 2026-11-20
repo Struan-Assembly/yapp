@@ -1315,7 +1315,7 @@ function Styles(props: { settings: Settings; save: (patch: Partial<Settings>) =>
       </section>
 
       <section className={`group ${settings.matchAppStyle ? "" : "dim"}`}>
-        <h2>Styles</h2>
+        <h2>How each style writes</h2>
         <ul className="card style-list">
           {STYLES.map((s) => (
             <li className="row" key={s.id}>
@@ -1323,7 +1323,7 @@ function Styles(props: { settings: Settings; save: (patch: Partial<Settings>) =>
                 <div className="title">{s.label}</div>
                 <div className="hint">{s.hint}</div>
               </div>
-              <span className="sample">{s.example}</span>
+              <span className="sample">“{s.example}”</span>
             </li>
           ))}
         </ul>

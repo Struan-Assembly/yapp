@@ -1566,11 +1566,13 @@ body.overlay {
 
 .sample {
   flex: none;
-  padding: 4px 9px;
-  border-radius: var(--radius-sm);
-  background: var(--well);
+  width: 10em;
+  padding-left: 10px;
+  border-left: 2px solid color-mix(in srgb, var(--ink-2) 30%, transparent);
   color: var(--ink-2);
   font-size: var(--fs-small);
+  font-style: italic;
+  text-align: left;
   white-space: nowrap;
 }
 
