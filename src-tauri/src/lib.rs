@@ -130,6 +130,31 @@ fn windows_build() -> u32 {
     if unsafe { RtlGetVersion(&mut info) }.is_ok() { info.dwBuildNumber } else { 0 }
 }
 
+/// Paints the Settings title bar and border in Yapp's colours instead of the
+/// accent colour that "Show accent colour on title bars and window borders"
+/// puts there. The caption matches the Mica page below it and the border is a
+/// quiet grey. Windows 10 has no such attributes and keeps its own colours.
+#[cfg(windows)]
+fn paint_title_bar(hwnd: tauri::Result<windows::Win32::Foundation::HWND>, theme: tauri::Theme) {
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+    };
+    if windows_build() < 22000 {
+        return;
+    }
+    let Ok(hwnd) = hwnd else { return };
+    // COLORREF is 0x00BBGGRR. The caption colours are Mica's base colours.
+    let (caption, text, border): (u32, u32, u32) = match theme {
+        tauri::Theme::Dark => (0x202020, 0xffffff, 0x3c3c3c),
+        _ => (0xf3f3f3, 0x1a1a1a, 0xd0d0d0),
+    };
+    for (attribute, color) in [(DWMWA_CAPTION_COLOR, caption), (DWMWA_TEXT_COLOR, text), (DWMWA_BORDER_COLOR, border)] {
+        let _ = unsafe {
+            DwmSetWindowAttribute(hwnd, attribute, &color as *const u32 as _, std::mem::size_of::<u32>() as u32)
+        };
+    }
+}
+
 pub fn show_settings(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -173,7 +198,11 @@ pub fn run() {
             // page loads, so its window is built only once the controller is
             // managed. Built by Tauri at startup, it could load first and fail.
             if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") {
-                tauri::WebviewWindowBuilder::from_config(&handle, cfg)?.build()?;
+                let _main = tauri::WebviewWindowBuilder::from_config(&handle, cfg)?.build()?;
+                #[cfg(windows)]
+                if let Ok(theme) = _main.theme() {
+                    paint_title_bar(_main.hwnd(), theme);
+                }
             }
 
             let _ = ctl.tray.set(tray::create(&handle)?);
@@ -202,6 +231,12 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(windows)]
+            if let WindowEvent::ThemeChanged(theme) = event {
+                if window.label() == "main" {
+                    paint_title_bar(window.hwnd(), *theme);
+                }
+            }
             // Closing settings hides it; Yapp keeps running in the tray.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
