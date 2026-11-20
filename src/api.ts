@@ -15,6 +15,13 @@ export interface Settings {
   showOverlay: boolean;
   instantStart: boolean;
   startSound: boolean;
+  vocabulary: VocabRule[];
+}
+
+/** Every transcript has `heard` replaced by `written` before it is delivered. */
+export interface VocabRule {
+  heard: string;
+  written: string;
 }
 
 export interface ModelStatus {

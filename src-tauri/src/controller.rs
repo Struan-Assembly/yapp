@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use yapp_core::{audio, Engine, SAMPLE_RATE};
+use yapp_core::{audio, vocab, Engine, SAMPLE_RATE};
 
 use crate::hotkey::{Hotkey, HotkeyEvent};
 use crate::recorder::Recorder;
@@ -209,7 +209,11 @@ impl Controller {
             let result = this.transcribe(recording.samples, recording.rate);
             match result {
                 Ok(Some(text)) => {
-                    let output = this.settings.lock().unwrap().output;
+                    let (output, rules) = {
+                        let s = this.settings.lock().unwrap();
+                        (s.output, s.vocabulary.iter().map(Into::into).collect::<Vec<_>>())
+                    };
+                    let text = vocab::apply(&text, &rules);
                     let output = if permissions::accessibility_granted() {
                         output
                     } else {

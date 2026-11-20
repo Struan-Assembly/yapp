@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod engine;
+pub mod vocab;
 pub mod wav;
 
 pub use engine::{Engine, MODEL_FILES};

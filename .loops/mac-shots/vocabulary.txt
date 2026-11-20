@@ -1,0 +1,21 @@
+# Vocabulary card: empty, then with two rules typed in. Enter in "Write as"
+# adds the next row and focuses its "Heard as" field.
+waitfor Get started
+waitfor Vocabulary
+click Add word
+wait 500
+shot vocabulary-new-row
+click Remove
+wait 500
+shot vocabulary-empty
+click Add word
+keys open ai
+key tab
+keys OpenAI
+key return
+keys cooper netties
+key tab
+keys Kubernetes
+key tab
+wait 500
+shot vocabulary-two-rules

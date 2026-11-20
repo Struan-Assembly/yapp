@@ -8,6 +8,7 @@ import {
   type Permissions,
   type Phase,
   type Settings,
+  type VocabRule,
 } from "./api";
 import { AppTile, Wordmark } from "./Brand";
 import { isModifier, keyGlyph, keyLabel, sortKeys } from "./keys";
@@ -172,6 +173,8 @@ export function App() {
               </div>
             </div>
           </section>
+
+          <Vocabulary rules={settings.vocabulary} onChange={(vocabulary) => save({ vocabulary })} />
 
           <section className="group">
             <h2>General</h2>
@@ -564,6 +567,94 @@ function ToggleRow(props: {
         onClick={() => props.onChange(!props.checked)}
       />
     </div>
+  );
+}
+
+/** Words to fix in every transcript. Edits are kept here while typing and
+ * saved when a field loses focus, so each keystroke doesn't write settings. */
+function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) => void }) {
+  const [rules, setRules] = useState(props.rules);
+  const list = useRef<HTMLDivElement>(null);
+  const focusRow = useRef<number | null>(null);
+
+  useEffect(() => setRules(props.rules), [props.rules]);
+
+  useEffect(() => {
+    if (focusRow.current === null) return;
+    list.current?.querySelectorAll<HTMLInputElement>('input[aria-label="Heard as"]')[focusRow.current]?.focus();
+    focusRow.current = null;
+  }, [rules.length]);
+
+  const commit = (next: VocabRule[]) => {
+    setRules(next);
+    if (JSON.stringify(next) !== JSON.stringify(props.rules)) props.onChange(next);
+  };
+  const edit = (i: number, patch: Partial<VocabRule>) =>
+    setRules(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const add = () => {
+    focusRow.current = rules.length;
+    commit([...rules, { heard: "", written: "" }]);
+  };
+
+  return (
+    <section className="group">
+      <h2>Vocabulary</h2>
+      <div className="card" ref={list}>
+        {rules.map((r, i) => (
+          <div className="row vocab" key={i}>
+            <input
+              className="field"
+              aria-label="Heard as"
+              placeholder="Heard as"
+              spellCheck={false}
+              value={r.heard}
+              onChange={(e) => edit(i, { heard: e.target.value })}
+              onBlur={() => commit(rules)}
+            />
+            <svg className="arrow" width="14" height="10" viewBox="0 0 14 10" aria-hidden="true">
+              <path
+                d="M1 5h11M8.5 1.5L12 5 8.5 8.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <input
+              className="field"
+              aria-label="Write as"
+              placeholder="Write as"
+              spellCheck={false}
+              value={r.written}
+              onChange={(e) => edit(i, { written: e.target.value })}
+              onBlur={() => commit(rules)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  add();
+                }
+              }}
+            />
+            <button className="remove" aria-label="Remove" onClick={() => commit(rules.filter((_, j) => j !== i))}>
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
+        ))}
+        <div className="row">
+          <div className="text">
+            {rules.length === 0 && (
+              <div className="hint">Fix words Yapp keeps getting wrong: each one is replaced every time you dictate.</div>
+            )}
+          </div>
+          <button className="btn" onClick={add}>
+            Add word
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }
 

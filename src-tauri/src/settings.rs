@@ -37,6 +37,21 @@ pub struct Settings {
     pub instant_start: bool,
     /// Play a short tone when the microphone is live.
     pub start_sound: bool,
+    /// Replacements applied to every transcript before it is delivered.
+    pub vocabulary: Vec<VocabRule>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct VocabRule {
+    pub heard: String,
+    pub written: String,
+}
+
+impl From<&VocabRule> for yapp_core::vocab::Rule {
+    fn from(r: &VocabRule) -> Self {
+        Self { heard: r.heard.clone(), written: r.written.clone() }
+    }
 }
 
 impl Default for Settings {
@@ -50,6 +65,7 @@ impl Default for Settings {
             show_overlay: true,
             instant_start: false,
             start_sound: false,
+            vocabulary: Vec::new(),
         }
     }
 }
@@ -79,4 +95,21 @@ pub fn save(config_dir: &Path, settings: &Settings) -> anyhow::Result<()> {
     std::fs::write(&tmp, serde_json::to_vec_pretty(settings)?)?;
     std::fs::rename(tmp, path(config_dir))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_settings_saved_before_vocabulary() {
+        let dir = std::env::temp_dir().join(format!("yapp-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(path(&dir), r#"{"shortcut":["F5"],"mode":"toggle","output":"copy"}"#).unwrap();
+        let s = load(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(s.shortcut, ["F5"]);
+        assert_eq!(s.mode, Mode::Toggle);
+        assert!(s.vocabulary.is_empty());
+    }
 }
