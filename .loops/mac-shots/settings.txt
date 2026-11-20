@@ -1,5 +1,5 @@
-# Settings window as it opens: window chrome, title bar zone and material.
-# The webview contents are not in the macOS control tree, so wait instead of waitfor.
-wait 2000
-wait 1500
-shot settings
+# Settings at first run. The webview contents are in the macOS control tree
+# once the window is on screen, so waitfor fails fast if the page never paints.
+waitfor Get started
+wait 1000
+shot settings-first-run
