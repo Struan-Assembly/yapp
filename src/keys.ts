@@ -24,12 +24,22 @@ export function sortKeys(codes: string[]): string[] {
   });
 }
 
+/** The macOS modifier symbol for a key, if it has one. */
+export function keyGlyph(code: string, mac: boolean): string | null {
+  if (!mac) return null;
+  if (code.startsWith("Control")) return "⌃";
+  if (code.startsWith("Alt")) return "⌥";
+  if (code.startsWith("Shift")) return "⇧";
+  if (code.startsWith("Meta")) return "⌘";
+  return null;
+}
+
 export function keyLabel(code: string, mac: boolean): string {
   const side = code.endsWith("Left") ? "Left " : code.endsWith("Right") ? "Right " : "";
-  if (code.startsWith("Control")) return `${side}${mac ? "⌃ Control" : "Ctrl"}`;
-  if (code.startsWith("Alt")) return `${side}${mac ? "⌥ Option" : "Alt"}`;
-  if (code.startsWith("Shift")) return `${side}${mac ? "⇧ Shift" : "Shift"}`;
-  if (code.startsWith("Meta")) return `${side}${mac ? "⌘ Command" : "Win"}`;
+  if (code.startsWith("Control")) return `${side}${mac ? "Control" : "Ctrl"}`;
+  if (code.startsWith("Alt")) return `${side}${mac ? "Option" : "Alt"}`;
+  if (code.startsWith("Shift")) return `${side}Shift`;
+  if (code.startsWith("Meta")) return `${side}${mac ? "Command" : "Win"}`;
   if (code.startsWith("Key")) return code.slice(3);
   if (code.startsWith("Digit")) return code.slice(5);
   if (code.startsWith("Arrow")) return `${code.slice(5)} Arrow`;
