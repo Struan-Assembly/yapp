@@ -377,7 +377,7 @@ function SetupStage({ model, perms }: { model: ModelStatus; perms: Permissions }
                 : model.downloading
                   ? `${formatMB(model.downloaded)} of ${formatMB(model.total)}`
                   : model.error
-                    ? `Download failed: ${model.error}`
+                    ? model.error
                     : `${formatMB(model.total)}, once. After that Yapp works offline.`}
             </div>
             {model.downloading && (

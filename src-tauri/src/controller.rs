@@ -346,7 +346,8 @@ impl Controller {
                 m.downloading = false;
                 match result {
                     Ok(()) => m.installed = true,
-                    Err(e) => m.error = Some(format!("{e:#}")),
+                    Err(models::DownloadError::Cancelled) => {}
+                    Err(e) => m.error = Some(e.to_string()),
                 }
             }
             this.emit_model();
