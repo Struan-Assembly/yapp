@@ -141,9 +141,11 @@ pub fn trim_silence(samples: &[f32], rate: u32, min_speech_ms: u32) -> Option<Ve
     let mut sorted = levels.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let floor = sorted[sorted.len() / 10];
+    // Speech must be 6 dB over the floor. 10 dB dropped a quiet one-word
+    // dictation from a USB mic whose speech was only 10 dB over its noise.
     // The absolute minimum is -54 dBFS: a USB microphone at a low input level
     // put whole spoken sentences under the old -44 dBFS bar.
-    let speech = (floor * 3.0).max(MIN_SPEECH_RMS);
+    let speech = (floor * 2.0).max(MIN_SPEECH_RMS);
     let speech_frames = levels.iter().filter(|&&l| l > speech).count();
     if (speech_frames * 20) < min_speech_ms as usize {
         return None;
@@ -222,6 +224,34 @@ mod tests {
         let audio = [floor.clone(), speech, floor].concat();
         let secs = trim_silence(&audio, rate, 200).unwrap().len() as f32 / rate as f32;
         assert!(secs >= 2.0, "kept {secs}s");
+    }
+
+    /// Uniform noise with the given RMS, the same every run.
+    fn noise(n: usize, rms_level: f32) -> Vec<f32> {
+        let mut x: u32 = 7;
+        let amp = rms_level * 3f32.sqrt();
+        (0..n)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((x >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0) * amp
+            })
+            .collect()
+    }
+
+    #[test]
+    fn trim_keeps_one_quiet_word_over_mic_noise() {
+        // From a real miss: "Test." in 1.6 s, loudest -38 dBFS, over a
+        // noise floor around -48 dBFS. The word rises and falls over 0.35 s.
+        let rate = 16_000;
+        let n = (rate as f32 * 1.6) as usize;
+        let mut audio = noise(n, 0.004);
+        let (start, len) = (rate as usize / 2, (rate as f32 * 0.35) as usize);
+        for i in 0..len {
+            let env = (std::f32::consts::PI * i as f32 / len as f32).sin();
+            let t = i as f32 / rate as f32;
+            audio[start + i] += env * 0.017 * (2.0 * std::f32::consts::PI * 180.0 * t).sin();
+        }
+        assert!(trim_silence(&audio, rate, 200).is_some(), "the word was dropped as silence");
     }
 
     #[test]
