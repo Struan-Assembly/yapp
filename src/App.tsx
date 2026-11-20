@@ -373,7 +373,7 @@ function Stage(props: { settings: Settings; phase: Phase; mac: boolean; onShortc
         <button className="btn on-stage" onClick={capture.toggle}>
           {capture.capturing ? "Cancel" : "Change shortcut"}
         </button>
-        {!capture.capturing && (
+        {!capture.capturing && settings.shortcut.length > 1 && (
           <span className="stage-note">
             A single key like {mac ? "Right Option" : "Right Ctrl"} is easiest to hold.
           </span>

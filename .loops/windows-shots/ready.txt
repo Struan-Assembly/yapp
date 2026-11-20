@@ -1,0 +1,6 @@
+waitfor Shortcut
+click Download
+waitfor Download progress
+waitfor Change shortcut
+wait 1500
+shot win-ready
