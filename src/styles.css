@@ -418,8 +418,8 @@ select {
   }
 }
 
-/* Keycaps. On the stage they are cream caps on teal; in the list they take
-   the control surface. */
+/* Keycaps. On the stage they are cream caps on teal; in the list they are
+   flat tinted values, so they do not read as buttons. */
 
 .keys {
   display: inline-flex;
@@ -440,8 +440,8 @@ select {
   padding: 5px 9px 6px;
   border-radius: 6px;
   color: var(--ink);
-  background: var(--surface-raised);
-  box-shadow: var(--control-shadow), 0 1px 0 var(--line);
+  background: var(--well);
+  box-shadow: none;
 }
 
 .key .glyph {
@@ -676,6 +676,7 @@ select {
   border-radius: var(--radius-sm);
   padding: 4px 12px;
   min-height: 26px;
+  font-size: var(--fs-small);
   font-weight: var(--fw-title);
   color: var(--ink);
   cursor: pointer;
@@ -789,6 +790,7 @@ select {
   padding: 4px 9px 4px 10px;
   min-height: 26px;
   min-width: 160px;
+  font-size: var(--fs-small);
   max-width: 250px;
   color: var(--ink);
   cursor: pointer;

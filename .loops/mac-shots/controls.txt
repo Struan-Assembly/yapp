@@ -1,0 +1,8 @@
+# First-run Settings, then Vocabulary and History cards, to check every .btn
+# and the shortcut keycap against the other controls. Start with --seed-history.
+waitfor Get started
+wait 1000
+shot controls-first-run
+click Add word
+wait 500
+shot controls-vocabulary-history
