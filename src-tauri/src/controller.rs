@@ -688,6 +688,13 @@ impl Controller {
         }
     }
 
+    /// Removes one entry from the history, by its time.
+    pub fn delete_history_item(&self, at: u64) {
+        if self.history.lock().unwrap().remove(at) {
+            self.history_changed();
+        }
+    }
+
     /// Copies one entry's full text to the clipboard. Copy only, no paste.
     pub fn copy_history_item(&self, at: u64) -> anyhow::Result<()> {
         let text = self

@@ -1026,7 +1026,7 @@ function dayLabel(at: number, now: number): string {
   return new Date(at).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
 }
 
-/** Recent dictations of this session, grouped by day, to copy one again. */
+/** Recent dictations of this session, grouped by day, to copy or delete one. */
 function History(props: {
   entries: HistoryEntry[];
   keep: boolean;
@@ -1126,6 +1126,16 @@ function History(props: {
                         />
                       </svg>
                     )}
+                  </button>
+                  <button
+                    className="copy delete"
+                    aria-label="Delete"
+                    title="Delete"
+                    onClick={() => api.deleteHistoryItem(e.at).catch((err) => props.onError(String(err)))}
+                  >
+                    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                      <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                    </svg>
                   </button>
                 </li>
               ))}

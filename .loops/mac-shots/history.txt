@@ -1,20 +1,15 @@
 # Recent dictations on Home. Start the debug build with --seed-history for
-# three sample dictations. Copy puts the newest one on the clipboard; pasting
-# it into a new vocabulary field shows what was copied. Clear then shows the
-# empty list.
+# three sample dictations. Delete removes the newest row only; Clear history
+# then shows the empty list.
 waitfor Get started
-waitfor Recent
+waitfor Clear history
 click Copy
 wait 200
-shot history-entries-copied
-click Vocabulary
-click Add word
-key cmd+v
-wait 300
-shot history-pasted
-click Home
-waitfor Recent
-click Clear
+shot history-before-delete
+click Delete
+wait 500
+shot history-one-deleted
+click Clear history
 wait 500
 shot history-empty
 tree

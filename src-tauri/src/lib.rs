@@ -156,6 +156,11 @@ fn copy_history_item(ctl: Ctl, at: u64) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn delete_history_item(ctl: Ctl, at: u64) {
+    ctl.delete_history_item(at);
+}
+
+#[tauri::command]
 fn clear_history(ctl: Ctl) {
     ctl.clear_history();
 }
@@ -434,6 +439,7 @@ pub fn run() {
             lab_run,
             get_history,
             copy_history_item,
+            delete_history_item,
             clear_history,
             file_job,
             transcribe_file,

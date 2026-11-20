@@ -32,6 +32,13 @@ impl History {
         true
     }
 
+    /// Removes the entry delivered at `at`. Returns false when it was gone.
+    pub fn remove(&mut self, at: u64) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|e| e.at != at);
+        self.entries.len() != before
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
     }
@@ -103,6 +110,18 @@ mod tests {
         h.clear();
         assert!(h.entries().is_empty());
         assert!(h.is_empty());
+    }
+
+    #[test]
+    fn remove_drops_only_the_entry_at_that_time() {
+        let mut h = History::default();
+        h.push("first", 10);
+        h.push("second", 20);
+        h.push("third", 30);
+        assert!(h.remove(20));
+        let texts: Vec<_> = h.entries().into_iter().map(|e| e.text).collect();
+        assert_eq!(texts, ["third", "first"]);
+        assert!(!h.remove(20));
     }
 
     #[test]

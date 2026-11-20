@@ -1033,6 +1033,7 @@ select {
 }
 
 .history:hover .copy,
+.history:focus-within .copy,
 .copy:focus-visible,
 .copy.done {
   opacity: 1;
@@ -1045,6 +1046,10 @@ select {
 
 .copy.done {
   color: var(--teal-ink);
+}
+
+.history .delete {
+  margin-left: -10px;
 }
 
 /* Transcribe: a drop zone, then progress, then the transcript to copy or save. */
