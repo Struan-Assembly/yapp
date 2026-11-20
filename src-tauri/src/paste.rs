@@ -6,7 +6,7 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
-use crate::clipboard::{change_token, Saved};
+use crate::clipboard::{change_token, should_restore, Saved};
 use crate::settings::Output;
 
 pub fn deliver(app: &AppHandle, text: &str, output: Output) -> anyhow::Result<()> {
@@ -24,8 +24,9 @@ pub fn deliver(app: &AppHandle, text: &str, output: Output) -> anyhow::Result<()
             // Give the target app time to read the clipboard before restoring.
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(800));
-                // Leave the clipboard alone if the user copied something new meanwhile.
-                if change_token() == written {
+                // Leave the clipboard alone if the copy failed or the user copied
+                // something new meanwhile.
+                if should_restore(previous.is_ok(), change_token() != written) {
                     previous.restore();
                 }
             });

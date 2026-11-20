@@ -5,6 +5,9 @@
 
 /// A copy of everything that was on the clipboard.
 pub struct Saved {
+    /// False when the clipboard could not be read, so the copy cannot be told
+    /// apart from a clipboard that really was empty.
+    ok: bool,
     #[cfg(target_os = "macos")]
     items: Vec<Vec<(String, Vec<u8>)>>,
     #[cfg(windows)]
@@ -23,7 +26,10 @@ mod imp {
     pub fn save() -> Saved {
         let pb = NSPasteboard::generalPasteboard();
         let mut items = Vec::new();
+        let mut ok = false;
         if let Some(list) = pb.pasteboardItems() {
+            // Items that exist but yield no data were unreadable, not empty.
+            ok = list.is_empty();
             for item in list.iter() {
                 let mut entries = Vec::new();
                 for kind in item.types().iter() {
@@ -33,10 +39,11 @@ mod imp {
                 }
                 if !entries.is_empty() {
                     items.push(entries);
+                    ok = true;
                 }
             }
         }
-        Saved { items }
+        Saved { ok, items }
     }
 
     pub fn restore(saved: &Saved) {
@@ -77,9 +84,9 @@ mod imp {
     use super::Saved;
 
     /// Formats whose handle is not global memory (bitmaps, palettes, metafiles,
-    /// display formats, GDI objects). Windows rebuilds bitmaps from CF_DIB.
-    fn is_memory_format(f: u32) -> bool {
-        !matches!(f, 2 | 3 | 9 | 14 | 0x80..=0x8F | 0x0300..=0x03FF)
+    /// display formats, private formats whose handle can be any type, GDI objects). Windows rebuilds bitmaps from CF_DIB.
+    pub(super) fn is_memory_format(f: u32) -> bool {
+        !matches!(f, 2 | 3 | 9 | 14 | 0x80..=0x8F | 0x0200..=0x02FF | 0x0300..=0x03FF)
     }
 
     /// Opens the clipboard, retrying briefly because another app may hold it.
@@ -95,13 +102,17 @@ mod imp {
 
     pub fn save() -> Saved {
         let mut formats = Vec::new();
+        let mut opened = false;
+        let mut seen = false;
         if open() {
+            opened = true;
             let mut f = 0u32;
             loop {
                 f = unsafe { EnumClipboardFormats(f) };
                 if f == 0 {
                     break;
                 }
+                seen = true;
                 if !is_memory_format(f) {
                     continue;
                 }
@@ -121,7 +132,8 @@ mod imp {
             }
             let _ = unsafe { CloseClipboard() };
         }
-        Saved { formats }
+        // Formats were listed but none could be copied: unreadable, not empty.
+        Saved { ok: opened && (!formats.is_empty() || !seen), formats }
     }
 
     pub fn restore(saved: &Saved) {
@@ -156,7 +168,7 @@ mod imp {
     use super::Saved;
 
     pub fn save() -> Saved {
-        Saved {}
+        Saved { ok: true }
     }
     pub fn restore(_: &Saved) {}
     pub fn change_token() -> u64 {
@@ -174,6 +186,46 @@ impl Saved {
     /// leaves the clipboard empty.
     pub fn restore(&self) {
         imp::restore(self)
+    }
+
+    /// Whether the copy is trustworthy enough to put back.
+    pub fn is_ok(&self) -> bool {
+        self.ok
+    }
+}
+
+/// Restore only when the copy worked and nothing else wrote to the clipboard
+/// since the transcript was put there. A failed copy leaves the transcript.
+pub fn should_restore(capture_ok: bool, clipboard_changed: bool) -> bool {
+    capture_ok && !clipboard_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_capture_is_not_restored() {
+        assert!(!should_restore(false, false));
+    }
+
+    #[test]
+    fn successful_capture_is_restored_even_when_it_was_empty() {
+        // An empty but successful copy restores as an empty clipboard.
+        assert!(should_restore(true, false));
+    }
+
+    #[test]
+    fn newer_user_copy_is_not_overwritten() {
+        assert!(!should_restore(true, true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn private_formats_are_not_memory() {
+        assert!(!imp::is_memory_format(0x0200));
+        assert!(!imp::is_memory_format(0x02FF));
+        assert!(imp::is_memory_format(13));
     }
 }
 
