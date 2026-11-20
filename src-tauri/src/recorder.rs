@@ -6,16 +6,25 @@
 //! start is on. While warm, the last moments of audio are kept in a short
 //! pre-roll buffer, so a recording also catches speech that began just before
 //! the shortcut was pressed.
+//!
+//! A warm stream is dropped on sleep, wake, unlock and session switches, since
+//! the device handle it holds may not survive them. Bluetooth headsets can
+//! take seconds to deliver their first audio while they switch profile, so the
+//! wait for first audio is learned per device instead of fixed.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
+use serde::Serialize;
+
+use crate::system_events::{self, SystemEvent};
 
 /// How long the microphone stays open after a recording.
 const WARM_FOR: Duration = Duration::from_secs(60);
@@ -24,8 +33,17 @@ const PRE_ROLL_SECS: f32 = 0.4;
 /// A stream with no audio callback for this long counts as dead: an unplugged
 /// microphone often goes silent without reporting an error.
 const STALL_MS: u64 = 300;
-/// A freshly opened stream gets longer to deliver its first audio.
+/// A freshly opened stream gets longer to deliver its first audio: at least
+/// this long, more for a device that was slow before.
 const FIRST_AUDIO_MS: u64 = 2_000;
+/// The longest wait for first audio, also used during a recording, so a slow
+/// Bluetooth open isn't taken for a lost microphone.
+const MAX_FIRST_AUDIO_MS: u64 = 15_000;
+/// How long a recording may wait for the microphone to open and deliver its
+/// first audio: longer than the longest first-audio wait plus the retries.
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+/// How often the microphone's presence is checked while idle.
+const HEALTH_CHECK: Duration = Duration::from_secs(2);
 /// Extra tries on the default microphone when opening fails, for example
 /// while the system is still switching devices after a disconnect.
 const RETRIES: u32 = 3;
@@ -46,7 +64,53 @@ enum Command {
     Stop(Sender<Recording>),
     /// Keep the microphone open permanently (instant start) or not.
     KeepOpen(bool, Option<String>),
+    System(SystemEvent),
 }
+
+/// Whether Yapp can record right now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", content = "reason", rename_all = "camelCase")]
+pub enum MicHealth {
+    Working,
+    /// No input device is connected.
+    NoDevice,
+    /// The microphone couldn't be opened, with the reason.
+    Failed(String),
+}
+
+impl MicHealth {
+    /// The health a failed open leaves behind.
+    pub fn from_error(e: &anyhow::Error) -> Self {
+        if e.downcast_ref::<NoDevice>().is_some() {
+            Self::NoDevice
+        } else {
+            Self::Failed(format!("{e:#}"))
+        }
+    }
+
+    /// A sentence for the user.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Working => "The microphone is working.".into(),
+            Self::NoDevice => "No microphone found. Connect one, or check your sound settings.".into(),
+            Self::Failed(reason) => format!("Couldn't open the microphone: {reason}"),
+        }
+    }
+}
+
+pub type HealthHandler = Arc<dyn Fn(MicHealth) + Send + Sync>;
+
+/// No input device exists.
+#[derive(Debug)]
+struct NoDevice;
+
+impl fmt::Display for NoDevice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("no microphone found")
+    }
+}
+
+impl std::error::Error for NoDevice {}
 
 #[derive(Default)]
 struct Buffers {
@@ -62,25 +126,56 @@ struct Shared {
     opened: Instant,
     /// Milliseconds after `opened` of the latest audio callback, 0 before the first.
     last_audio: AtomicU64,
+    /// Milliseconds after `opened` of the first audio callback, 0 before it.
+    first_audio: AtomicU64,
+    /// How long this stream may take to deliver its first audio while idle.
+    grace_ms: u64,
 }
 
 impl Shared {
-    fn dead(&self) -> bool {
+    fn dead(&self, capturing: bool) -> bool {
         let now = self.opened.elapsed().as_millis() as u64;
-        is_dead(self.failed.load(Ordering::Relaxed), self.last_audio.load(Ordering::Relaxed), now)
+        // A recording waits the longest: ending it early loses the user's words.
+        let grace = if capturing { MAX_FIRST_AUDIO_MS } else { self.grace_ms };
+        is_dead(self.failed.load(Ordering::Relaxed), self.last_audio.load(Ordering::Relaxed), now, grace)
     }
 }
 
-/// Whether a stream is dead: its error callback fired, or its audio stopped.
-fn is_dead(failed: bool, last_audio_ms: u64, now_ms: u64) -> bool {
+/// Whether a stream is dead: its error callback fired, its first audio didn't
+/// arrive within `grace_ms`, or its audio stopped.
+fn is_dead(failed: bool, last_audio_ms: u64, now_ms: u64, grace_ms: u64) -> bool {
     if failed {
         return true;
     }
     if last_audio_ms == 0 {
-        now_ms > FIRST_AUDIO_MS
+        now_ms > grace_ms
     } else {
         now_ms.saturating_sub(last_audio_ms) > STALL_MS
     }
+}
+
+/// How long a device's next stream may wait for its first audio. A device
+/// that delivered audio gets twice what it took; one that gave none in time
+/// gets twice as long as before, so a slow Bluetooth open is reopened a few
+/// times at most instead of in a loop.
+fn next_grace(current_ms: u64, first_audio_ms: Option<u64>) -> u64 {
+    match first_audio_ms {
+        Some(t) => t.saturating_mul(2).clamp(FIRST_AUDIO_MS, MAX_FIRST_AUDIO_MS),
+        None => current_ms.saturating_mul(2).clamp(FIRST_AUDIO_MS, MAX_FIRST_AUDIO_MS),
+    }
+}
+
+/// Whether the warm stream can serve a recording: alive, bound to the device
+/// the recording should use, and opened since the last sleep, wake, unlock or
+/// session switch, whose device handles may be stale.
+fn can_reuse(alive: bool, bound_to: &str, opened_in: u64, target: &str, epoch: u64) -> bool {
+    alive && bound_to == target && opened_in == epoch
+}
+
+/// System events after which a warm stream is not trusted. Locking leaves
+/// the devices alone.
+fn invalidates_stream(e: SystemEvent) -> bool {
+    e != SystemEvent::Lock
 }
 
 /// The microphone to record from: the one named in settings while it is
@@ -98,6 +193,10 @@ struct Live {
     device: String,
     rate: u32,
     shared: Arc<Shared>,
+    /// The system event epoch the stream was opened in.
+    epoch: u64,
+    /// The first-audio time (or its absence) was logged and learned.
+    measured: bool,
 }
 
 impl Live {
@@ -111,6 +210,8 @@ pub struct Recorder {
     tx: Sender<Command>,
     level: Arc<AtomicU32>,
     lost: Arc<AtomicBool>,
+    health: Arc<Mutex<MicHealth>>,
+    on_health: Arc<OnceLock<HealthHandler>>,
 }
 
 impl Recorder {
@@ -118,6 +219,9 @@ impl Recorder {
         let (tx, rx) = channel::<Command>();
         let level = Arc::new(AtomicU32::new(0));
         let lost = Arc::new(AtomicBool::new(false));
+        let epoch = Arc::new(AtomicU64::new(0));
+        let health = Arc::new(Mutex::new(MicHealth::Working));
+        let on_health = Arc::new(OnceLock::new());
         let worker = Worker {
             live: None,
             keep_open: false,
@@ -126,19 +230,48 @@ impl Recorder {
             level: level.clone(),
             lost: lost.clone(),
             reopen_failing: false,
+            epoch: epoch.clone(),
+            grace: HashMap::new(),
+            health: health.clone(),
+            on_health: on_health.clone(),
         };
         std::thread::Builder::new()
             .name("yapp-recorder".into())
             .spawn(move || worker.run(rx))
             .expect("spawn recorder thread");
-        Self { tx, level, lost }
+        let events = Mutex::new(tx.clone());
+        system_events::subscribe(move |e| {
+            if invalidates_stream(e) {
+                // Bumped here, before the worker sees the command, so a
+                // recording that starts in between still reopens.
+                epoch.fetch_add(1, Ordering::Relaxed);
+                let _ = events.lock().unwrap().send(Command::System(e));
+            }
+        });
+        Self { tx, level, lost, health, on_health }
     }
 
-    /// Starts capturing. Instant when the microphone is already warm.
+    /// Calls `f` whenever the microphone's health changes.
+    pub fn on_health(&self, f: HealthHandler) {
+        let _ = self.on_health.set(f);
+    }
+
+    /// Whether Yapp can record right now.
+    pub fn health(&self) -> MicHealth {
+        self.health.lock().unwrap().clone()
+    }
+
+    /// Starts capturing. Instant when the microphone is already warm. Fails
+    /// with [`NoDevice`] when no microphone exists (see [`MicHealth::from_error`]).
     pub fn start(&self, device: Option<String>) -> Result<()> {
         let (tx, rx) = channel();
         self.tx.send(Command::Start(device, tx)).map_err(|_| anyhow!("recorder stopped"))?;
-        rx.recv().map_err(|_| anyhow!("recorder stopped"))?
+        match rx.recv_timeout(START_TIMEOUT) {
+            Ok(result) => result,
+            // The worker drops the capture when it finds no one waiting.
+            Err(RecvTimeoutError::Timeout) => Err(anyhow!("the microphone took too long to open")),
+            Err(RecvTimeoutError::Disconnected) => Err(anyhow!("recorder stopped")),
+        }
     }
 
     pub fn stop(&self) -> Recording {
@@ -177,31 +310,41 @@ struct Worker {
     lost: Arc<AtomicBool>,
     /// Instant start couldn't reopen the microphone; logged once.
     reopen_failing: bool,
+    /// Bumped on every system event that invalidates streams.
+    epoch: Arc<AtomicU64>,
+    /// Learned first-audio wait per device name.
+    grace: HashMap<String, u64>,
+    health: Arc<Mutex<MicHealth>>,
+    on_health: Arc<OnceLock<HealthHandler>>,
 }
 
 impl Worker {
     fn run(mut self, rx: Receiver<Command>) {
+        self.check_health();
         loop {
             let capturing = self.capturing();
             let check_at = if capturing {
-                Some(Instant::now() + CAPTURE_CHECK)
+                Instant::now() + CAPTURE_CHECK
             } else if self.keep_open {
-                Some(Instant::now() + KEEP_OPEN_CHECK)
+                Instant::now() + KEEP_OPEN_CHECK
             } else {
-                None
+                Instant::now() + HEALTH_CHECK
             };
-            let next = match self.close_at.into_iter().chain(check_at).min() {
-                Some(t) => rx.recv_timeout(t.saturating_duration_since(Instant::now())),
-                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
-            match next {
+            let at = self.close_at.map_or(check_at, |t| t.min(check_at));
+            match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Ok(Command::Start(device, reply)) => {
-                    let _ = reply.send(self.start(device));
+                    let result = self.start(device);
+                    let ok = result.is_ok();
+                    if reply.send(result).is_err() && ok {
+                        // The caller gave up waiting: nobody will stop this.
+                        self.stop();
+                    }
                 }
                 Ok(Command::Stop(reply)) => {
                     let _ = reply.send(self.stop());
                 }
                 Ok(Command::KeepOpen(on, device)) => self.set_keep_open(on, device),
+                Ok(Command::System(e)) => self.on_system(e),
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => self.tick(),
             }
@@ -213,29 +356,111 @@ impl Worker {
     }
 
     fn dead(&self) -> bool {
-        self.live.as_ref().is_none_or(|l| l.shared.dead())
+        self.live.as_ref().is_none_or(|l| l.shared.dead(l.capturing()))
+    }
+
+    /// The warm stream was opened before the latest sleep, wake, unlock or
+    /// session switch.
+    fn stale(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.epoch != self.epoch.load(Ordering::Relaxed))
     }
 
     fn close(&mut self) {
+        self.observe();
         self.live = None;
         self.level.store(0, Ordering::Relaxed);
+    }
+
+    fn set_health(&mut self, h: MicHealth) {
+        {
+            let mut cur = self.health.lock().unwrap();
+            if *cur == h {
+                return;
+            }
+            *cur = h.clone();
+        }
+        log::info!("microphone health: {h:?}");
+        if let Some(f) = self.on_health.get() {
+            f(h);
+        }
+    }
+
+    /// Notices a microphone appearing or disappearing while nothing records.
+    /// A failure stays on show until an open works.
+    fn check_health(&mut self) {
+        // The default input device can exist with no inputs (seen on a Mac
+        // with no microphone), so count the devices that have inputs.
+        let present = cpal::default_host().input_devices().is_ok_and(|mut d| d.next().is_some());
+        let cur = self.health.lock().unwrap().clone();
+        match (present, cur) {
+            (false, _) => self.set_health(MicHealth::NoDevice),
+            (true, MicHealth::NoDevice) => self.set_health(MicHealth::Working),
+            _ => {}
+        }
+    }
+
+    /// Logs when the stream's first audio arrived, or that it never did, and
+    /// learns the device's first-audio wait from it. Runs once per stream.
+    fn observe(&mut self) {
+        let Some(l) = &mut self.live else { return };
+        if l.measured {
+            return;
+        }
+        let first = l.shared.first_audio.load(Ordering::Relaxed);
+        let current = self.grace.get(&l.device).copied().unwrap_or(FIRST_AUDIO_MS);
+        let outcome = if first > 0 {
+            log::info!("microphone {:?}: first audio after {first} ms", l.device);
+            Some(first)
+        } else if l.shared.dead(false) && !l.shared.failed.load(Ordering::Relaxed) {
+            log::warn!("microphone {:?}: no audio within {} ms", l.device, l.shared.grace_ms);
+            None
+        } else {
+            return;
+        };
+        l.measured = true;
+        let device = l.device.clone();
+        self.grace.insert(device, next_grace(current, outcome));
+    }
+
+    fn open(&mut self, target: Result<(String, cpal::Device)>) -> Result<Live> {
+        let grace = &self.grace;
+        let epoch = self.epoch.load(Ordering::Relaxed);
+        let result = open_with_retry(target, self.level.clone(), |name| {
+            grace.get(name).copied().unwrap_or(FIRST_AUDIO_MS)
+        });
+        match &result {
+            Ok(_) => self.set_health(MicHealth::Working),
+            Err(e) => self.set_health(MicHealth::from_error(e)),
+        }
+        result.map(|mut l| {
+            l.epoch = epoch;
+            l
+        })
     }
 
     fn start(&mut self, device: Option<String>) -> Result<()> {
         self.close_at = None;
         self.lost.store(false, Ordering::Relaxed);
-        // Reuse the warm stream only while it is alive and still bound to the
-        // device this recording should use, which follows the system default.
+        self.observe();
+        // Reuse the warm stream only while it is alive, still bound to the
+        // device this recording should use (which follows the system default),
+        // and opened since the last sleep or session change.
         let target = resolve(device.as_deref());
-        let reusable = !self.dead()
-            && matches!((&self.live, &target), (Some(l), Ok((name, _))) if &l.device == name);
+        let epoch = self.epoch.load(Ordering::Relaxed);
+        let alive = !self.dead();
+        let reusable = matches!((&self.live, &target),
+            (Some(l), Ok((name, _))) if can_reuse(alive, &l.device, l.epoch, name, epoch));
         if !reusable {
+            if self.stale() {
+                log::info!("microphone reopened: system event since it was opened");
+            }
             self.close();
             let t = Instant::now();
-            let live = open_with_retry(target, self.level.clone())?;
+            let live = self.open(target)?;
             let opened = t.elapsed().as_millis();
             // Speech before the first callback is lost, so the caller stays in
-            // Starting (no start sound) until audio flows.
+            // Starting (no start sound) until audio flows, up to the device's
+            // learned first-audio wait.
             let flowing = wait_for_audio(&live.shared);
             log::info!(
                 "microphone {:?} cold start: opened in {opened} ms, audio {} after {} ms",
@@ -298,24 +523,62 @@ impl Worker {
             self.close_at = None;
         }
         if capturing {
+            self.observe();
             if self.dead() && !self.lost.swap(true, Ordering::Relaxed) {
                 log::warn!("microphone lost during recording");
                 self.level.store(0, Ordering::Relaxed);
+                self.check_health();
             }
         } else if self.keep_open {
+            self.observe();
             self.keep_alive();
+        } else {
+            self.observe();
+            self.check_health();
         }
     }
 
-    /// Instant start: reopens a dead stream, on the default microphone when
-    /// the one in settings is gone.
+    /// Sleep, wake, unlock or a session switch: the warm stream's device
+    /// handle may be stale, so it is dropped. Instant start reopens right
+    /// away, except going to sleep. A recording in progress keeps its stream;
+    /// the epoch makes the next recording reopen.
+    fn on_system(&mut self, e: SystemEvent) {
+        if self.capturing() {
+            return;
+        }
+        if self.live.is_some() {
+            log::info!("microphone closed: {}", e.label());
+            self.close();
+        }
+        if self.keep_open && e != SystemEvent::Sleep {
+            self.reopen_failing = false;
+            self.keep_alive();
+        } else {
+            self.check_health();
+        }
+    }
+
+    /// Instant start: reopens a dead or stale stream, on the default
+    /// microphone when the one in settings is gone.
     fn keep_alive(&mut self) {
-        if !self.dead() {
+        if self.live.is_some() && !self.dead() && !self.stale() {
             return;
         }
         self.close();
-        match resolve(self.wanted.as_deref()).and_then(|(name, d)| open(name, d, self.level.clone())) {
-            Ok(l) => {
+        let target = resolve(self.wanted.as_deref());
+        let grace = &self.grace;
+        let epoch = self.epoch.load(Ordering::Relaxed);
+        let result = target.and_then(|(name, d)| {
+            let g = grace.get(&name).copied().unwrap_or(FIRST_AUDIO_MS);
+            open(name, d, self.level.clone(), g)
+        });
+        match &result {
+            Ok(_) => self.set_health(MicHealth::Working),
+            Err(e) => self.set_health(MicHealth::from_error(e)),
+        }
+        match result {
+            Ok(mut l) => {
+                l.epoch = epoch;
                 if self.reopen_failing {
                     log::info!("microphone reopened on {:?}", l.device);
                 }
@@ -336,7 +599,7 @@ impl Worker {
 /// period after which it counts as dead. True once audio arrives.
 fn wait_for_audio(shared: &Shared) -> bool {
     while shared.last_audio.load(Ordering::Relaxed) == 0 {
-        if shared.opened.elapsed() >= Duration::from_millis(FIRST_AUDIO_MS) {
+        if shared.opened.elapsed() >= Duration::from_millis(shared.grace_ms) {
             return false;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -354,13 +617,17 @@ pub fn list_devices() -> Vec<String> {
     host.input_devices().map(|devs| devs.filter_map(|d| device_name(&d)).collect()).unwrap_or_default()
 }
 
-/// Finds the device a recording should use and its name.
+/// Finds the device a recording should use and its name. Fails with
+/// [`NoDevice`] when there is none.
 fn resolve(wanted: Option<&str>) -> Result<(String, cpal::Device)> {
     let host = cpal::default_host();
     let mut devices: Vec<(String, cpal::Device)> = host
         .input_devices()
         .map(|devs| devs.filter_map(|d| Some((device_name(&d)?, d))).collect())
         .unwrap_or_default();
+    if devices.is_empty() {
+        return Err(NoDevice.into());
+    }
     let default = host.default_input_device();
     let default_name = default.as_ref().and_then(device_name);
     let names: Vec<String> = devices.iter().map(|(n, _)| n.clone()).collect();
@@ -372,26 +639,36 @@ fn resolve(wanted: Option<&str>) -> Result<(String, cpal::Device)> {
     }
     match chosen {
         Some(name) if Some(&name) != default_name.as_ref() => {
-            let i = devices.iter().position(|(n, _)| *n == name).context("no microphone found")?;
+            let i = devices.iter().position(|(n, _)| *n == name).ok_or(NoDevice)?;
             Ok(devices.swap_remove(i))
         }
-        _ => Ok((default_name.unwrap_or_default(), default.context("no microphone found")?)),
+        _ => Ok((default_name.unwrap_or_default(), default.ok_or(NoDevice)?)),
     }
 }
 
 /// Opens the target device, then retries on the current default device.
-fn open_with_retry(target: Result<(String, cpal::Device)>, level: Arc<AtomicU32>) -> Result<Live> {
-    let mut result = target.and_then(|(name, d)| open(name, d, level.clone()));
+/// `grace` gives a device's first-audio wait by name.
+fn open_with_retry(
+    target: Result<(String, cpal::Device)>,
+    level: Arc<AtomicU32>,
+    grace: impl Fn(&str) -> u64,
+) -> Result<Live> {
+    let open_named = |(name, d): (String, cpal::Device)| {
+        let g = grace(&name);
+        open(name, d, level.clone(), g)
+    };
+    let mut result = target.and_then(open_named);
     for _ in 0..RETRIES {
         let Err(e) = &result else { break };
         log::warn!("couldn't open microphone, retrying on the default: {e:#}");
         std::thread::sleep(RETRY_DELAY);
-        result = resolve(None).and_then(|(name, d)| open(name, d, level.clone()));
+        result = resolve(None).and_then(open_named);
     }
     result
 }
 
-fn open(name: String, device: cpal::Device, level: Arc<AtomicU32>) -> Result<Live> {
+fn open(name: String, device: cpal::Device, level: Arc<AtomicU32>, grace_ms: u64) -> Result<Live> {
+    let opened = Instant::now();
     let supported = device.default_input_config().context("microphone config")?;
     let rate = supported.sample_rate();
     let channels = supported.channels() as usize;
@@ -400,8 +677,10 @@ fn open(name: String, device: cpal::Device, level: Arc<AtomicU32>) -> Result<Liv
         buffers: Mutex::new(Buffers::default()),
         failed: AtomicBool::new(false),
         pre_roll_len: (rate as f32 * PRE_ROLL_SECS) as usize,
-        opened: Instant::now(),
+        opened,
         last_audio: AtomicU64::new(0),
+        first_audio: AtomicU64::new(0),
+        grace_ms,
     });
 
     use cpal::SampleFormat as F;
@@ -415,7 +694,8 @@ fn open(name: String, device: cpal::Device, level: Arc<AtomicU32>) -> Result<Liv
         other => Err(anyhow!("unsupported sample format {other:?}")),
     }?;
     stream.play().context("starting microphone")?;
-    Ok(Live { _stream: stream, device: name, rate, shared })
+    log::info!("microphone opened: {name:?} in {} ms", opened.elapsed().as_millis());
+    Ok(Live { _stream: stream, device: name, rate, shared, epoch: 0, measured: false })
 }
 
 fn build<T>(
@@ -434,8 +714,11 @@ where
         .build_input_stream::<T, _, _>(
             config,
             move |data: &[T], _| {
-                let since_open = shared.opened.elapsed().as_millis() as u64;
-                shared.last_audio.store(since_open.max(1), Ordering::Relaxed);
+                let since_open = shared.opened.elapsed().as_millis().max(1) as u64;
+                shared.last_audio.store(since_open, Ordering::Relaxed);
+                if shared.first_audio.load(Ordering::Relaxed) == 0 {
+                    shared.first_audio.store(since_open, Ordering::Relaxed);
+                }
                 let ch = channels.max(1);
                 let mut sum = 0.0f32;
                 let mut mono = Vec::with_capacity(data.len() / ch);
@@ -484,11 +767,44 @@ mod tests {
 
     #[test]
     fn stream_is_dead_when_failed_or_silent() {
-        assert!(is_dead(true, 1_000, 1_010));
-        assert!(!is_dead(false, 1_000, 1_000 + STALL_MS));
-        assert!(is_dead(false, 1_000, 1_001 + STALL_MS));
+        let g = FIRST_AUDIO_MS;
+        assert!(is_dead(true, 1_000, 1_010, g));
+        assert!(!is_dead(false, 1_000, 1_000 + STALL_MS, g));
+        assert!(is_dead(false, 1_000, 1_001 + STALL_MS, g));
         // No audio yet: a fresh stream gets a grace period.
-        assert!(!is_dead(false, 0, FIRST_AUDIO_MS));
-        assert!(is_dead(false, 0, FIRST_AUDIO_MS + 1));
+        assert!(!is_dead(false, 0, g, g));
+        assert!(is_dead(false, 0, g + 1, g));
+        // A slow device's longer grace keeps its stream alive meanwhile.
+        assert!(!is_dead(false, 0, 6_000, 8_000));
+    }
+
+    #[test]
+    fn slow_first_audio_lengthens_the_wait_up_to_a_cap() {
+        // A Bluetooth mic that took 3 s gets 6 s next time; a fast mic keeps the floor.
+        assert_eq!(next_grace(FIRST_AUDIO_MS, Some(3_000)), 6_000);
+        assert_eq!(next_grace(6_000, Some(50)), FIRST_AUDIO_MS);
+        // No audio in time: wait twice as long, so reopening backs off.
+        assert_eq!(next_grace(FIRST_AUDIO_MS, None), 2 * FIRST_AUDIO_MS);
+        assert_eq!(next_grace(MAX_FIRST_AUDIO_MS, None), MAX_FIRST_AUDIO_MS);
+        assert_eq!(next_grace(FIRST_AUDIO_MS, Some(60_000)), MAX_FIRST_AUDIO_MS);
+    }
+
+    #[test]
+    fn warm_stream_reopens_after_a_system_event() {
+        assert!(can_reuse(true, "Mic", 3, "Mic", 3));
+        // Opened before sleep, wake, unlock or a session switch.
+        assert!(!can_reuse(true, "Mic", 2, "Mic", 3));
+        assert!(!can_reuse(true, "Mic", 3, "Headset", 3));
+        assert!(!can_reuse(false, "Mic", 3, "Mic", 3));
+        assert!(invalidates_stream(SystemEvent::Wake));
+        assert!(!invalidates_stream(SystemEvent::Lock));
+    }
+
+    #[test]
+    fn no_device_is_its_own_health() {
+        let e = anyhow::Error::new(NoDevice).context("opening");
+        assert_eq!(MicHealth::from_error(&e), MicHealth::NoDevice);
+        let e = anyhow!("device busy");
+        assert_eq!(MicHealth::from_error(&e), MicHealth::Failed("device busy".into()));
     }
 }

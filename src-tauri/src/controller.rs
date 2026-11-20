@@ -13,7 +13,7 @@ use yapp_core::Engine;
 
 use crate::history::{Entry, History};
 use crate::hotkey::{Health, Hotkey, HotkeyEvent};
-use crate::recorder::Recorder;
+use crate::recorder::{MicHealth, Recorder};
 use crate::settings::{self, Mode, Settings};
 use crate::system_events::{self, SystemEvent};
 use crate::tray::Tray;
@@ -33,6 +33,7 @@ enum Event {
     MicLost,
     System(SystemEvent),
     HotkeyHealth(Health),
+    MicHealth(MicHealth),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -145,6 +146,12 @@ impl Controller {
                 let _ = tx.lock().unwrap().send(Event::System(e));
             });
         }
+        if let Some(tx) = self.events.get().cloned() {
+            let tx = Mutex::new(tx);
+            self.recorder.on_health(Arc::new(move |h| {
+                let _ = tx.lock().unwrap().send(Event::MicHealth(h));
+            }));
+        }
         self.apply_mic_mode();
     }
 
@@ -166,6 +173,11 @@ impl Controller {
     /// Whether the shortcut can be heard right now.
     pub fn hotkey_health(&self) -> Health {
         self.hotkey_health.lock().unwrap().clone()
+    }
+
+    /// Whether Yapp can record: working, no microphone, or failed with a reason.
+    pub fn mic_health(&self) -> MicHealth {
+        self.recorder.health()
     }
 
     fn apply_mic_mode(&self) {
@@ -217,6 +229,10 @@ impl Controller {
                 let _ = self.app.emit("yapp://hotkey", h);
                 return;
             }
+            Event::MicHealth(h) => {
+                let _ = self.app.emit("yapp://mic", h);
+                return;
+            }
         };
         match (event, mode, self.phase()) {
             (HotkeyEvent::Pressed, _, Phase::Idle) => self.start_recording(),
@@ -247,7 +263,8 @@ impl Controller {
         }
         if let Err(e) = self.recorder.start(mic) {
             self.set_phase(Phase::Idle);
-            self.emit_state(Some(format!("Couldn't open the microphone: {e:#}")));
+            log::warn!("recording not started: {e:#}");
+            self.emit_state(Some(MicHealth::from_error(&e).message()));
             return;
         }
         self.set_phase(Phase::Recording);

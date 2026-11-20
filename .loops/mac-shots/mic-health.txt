@@ -1,0 +1,6 @@
+# Start the app on a Mac with no input device; the log should show the
+# microphone health as NoDevice. Read yapp.log over ssh afterwards.
+waitfor Get started
+wait 2000
+wait 1000
+shot mic-health-no-device

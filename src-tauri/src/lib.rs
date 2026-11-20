@@ -66,6 +66,12 @@ fn hotkey_health(ctl: Ctl) -> hotkey::Health {
     ctl.hotkey_health()
 }
 
+/// Whether Yapp can record: working, no microphone, or failed with a reason.
+#[tauri::command]
+fn mic_health(ctl: Ctl) -> recorder::MicHealth {
+    ctl.mic_health()
+}
+
 #[tauri::command]
 fn get_history(ctl: Ctl) -> Vec<history::Entry> {
     ctl.history()
@@ -274,6 +280,7 @@ pub fn run() {
             platform,
             window_material,
             hotkey_health,
+            mic_health,
             get_history,
             copy_history_item,
             clear_history,
