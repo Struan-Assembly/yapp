@@ -1,0 +1,3 @@
+waitfor Download
+wait 1500
+shot stage-home

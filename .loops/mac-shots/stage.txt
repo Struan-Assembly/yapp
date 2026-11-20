@@ -1,0 +1,3 @@
+waitfor Get started
+wait 800
+shot stage-home
