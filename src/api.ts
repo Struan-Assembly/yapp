@@ -17,6 +17,8 @@ export interface Settings {
   startSound: boolean;
   vocabulary: VocabRule[];
   keepHistory: boolean;
+  removeFillers: boolean;
+  spokenCommands: boolean;
 }
 
 /** A recent dictation, kept in memory only. `at` is unix milliseconds. */

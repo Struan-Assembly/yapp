@@ -1,0 +1,6 @@
+# Input and output card with the two clean dictation switches.
+waitfor Get started
+waitfor Remove filler words
+wait 500
+shot cleanup-switches
+tree

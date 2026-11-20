@@ -1,0 +1,241 @@
+//! Clean dictation: drops filler words and acts on a few spoken commands
+//! ("new line", "new paragraph", "scratch that"), on the transcript alone.
+//! English only.
+
+/// One word of the transcript, split into the punctuation around its letters.
+#[derive(Clone)]
+struct Word {
+    lead: String,
+    core: String,
+    trail: String,
+}
+
+impl Word {
+    fn parse(token: &str) -> Self {
+        let is_core = |c: char| c.is_alphanumeric();
+        match (token.find(is_core), token.rfind(is_core)) {
+            (Some(start), Some(last)) => {
+                let end = last + token[last..].chars().next().map_or(0, char::len_utf8);
+                Self { lead: token[..start].into(), core: token[start..end].into(), trail: token[end..].into() }
+            }
+            _ => Self { lead: token.into(), core: String::new(), trail: String::new() },
+        }
+    }
+
+    fn lower(&self) -> String {
+        self.core.to_lowercase()
+    }
+
+    fn ends_sentence(&self) -> bool {
+        self.trail.trim_end_matches(['"', '\'', ')', ']', '”', '’']).ends_with(['.', '?', '!'])
+    }
+
+    fn capitalise(&mut self) {
+        let mut chars = self.core.chars();
+        if let Some(first) = chars.next() {
+            self.core = first.to_uppercase().chain(chars).collect();
+        }
+    }
+
+    fn text(&self) -> String {
+        format!("{}{}{}", self.lead, self.core, self.trail)
+    }
+}
+
+enum Item {
+    Word(Word),
+    /// This many line breaks.
+    Break(usize),
+}
+
+/// Whether `w` is a filler: um, uh, er, erm, ah, hmm, mm, with any repeated letters.
+fn is_filler(w: &str) -> bool {
+    let mut runs: Vec<char> = w.chars().collect();
+    runs.dedup();
+    let runs: String = runs.into_iter().collect();
+    matches!(runs.as_str(), "um" | "uh" | "er" | "erm" | "ah" | "hm" | "mm" | "m")
+        && (runs != "m" || w.len() > 1)
+}
+
+/// True when text so far ends a sentence, so the next word starts a new one.
+fn at_sentence_start(out: &[Item]) -> bool {
+    match out.last() {
+        None | Some(Item::Break(_)) => true,
+        Some(Item::Word(w)) => w.ends_sentence(),
+    }
+}
+
+/// Deletes the sentence before the command: back to the previous `.`, `?`, `!`,
+/// line break or the start of the text.
+fn scratch(out: &mut Vec<Item>) {
+    if let Some(Item::Word(_)) = out.last() {
+        out.pop();
+        while let Some(Item::Word(w)) = out.last() {
+            if w.ends_sentence() {
+                break;
+            }
+            out.pop();
+        }
+    }
+}
+
+/// Returns `text` with filler words removed (`remove_fillers`) and spoken
+/// commands acted on (`spoken_commands`). Text with nothing to clean comes back
+/// unchanged. The result may be empty, for example after "scratch that".
+pub fn clean(text: &str, remove_fillers: bool, spoken_commands: bool) -> String {
+    if !remove_fillers && !spoken_commands {
+        return text.to_string();
+    }
+    let words: Vec<Word> = text.split_whitespace().map(Word::parse).collect();
+    let mut out: Vec<Item> = Vec::new();
+    let mut changed = false;
+    let mut capitalise_next = false;
+    let mut i = 0;
+    while i < words.len() {
+        let w = &words[i];
+        let lower = w.lower();
+
+        if remove_fillers && is_filler(&lower) {
+            changed = true;
+            if at_sentence_start(&out) {
+                capitalise_next = true;
+            } else if w.ends_sentence() {
+                // "went um." keeps its full stop.
+                if let Some(Item::Word(prev)) = out.last_mut() {
+                    prev.trail = w.trail.clone();
+                    capitalise_next = true;
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        if spoken_commands && w.trail.is_empty() {
+            let next = words.get(i + 1).filter(|n| n.lead.is_empty()).map(Word::lower);
+            let command = match (lower.as_str(), next.as_deref()) {
+                ("new", Some("line")) => Some(1),
+                ("new", Some("paragraph")) => Some(2),
+                ("scratch", Some("that")) => Some(0),
+                _ => None,
+            };
+            if let Some(breaks) = command {
+                changed = true;
+                i += 2;
+                capitalise_next = true;
+                if breaks == 0 {
+                    scratch(&mut out);
+                } else {
+                    if let Some(Item::Word(prev)) = out.last_mut() {
+                        prev.trail = prev.trail.trim_end_matches([',', ';', ':']).to_string();
+                    }
+                    match out.last_mut() {
+                        Some(Item::Break(n)) => *n += breaks,
+                        _ => out.push(Item::Break(breaks)),
+                    }
+                }
+                continue;
+            }
+        }
+
+        let mut word = w.clone();
+        if capitalise_next {
+            word.capitalise();
+            capitalise_next = false;
+        }
+        out.push(Item::Word(word));
+        i += 1;
+    }
+    if !changed {
+        return text.to_string();
+    }
+
+    let mut result = String::new();
+    let mut after_word = false;
+    for item in &out {
+        match item {
+            Item::Word(w) => {
+                if after_word {
+                    result.push(' ');
+                }
+                result.push_str(&w.text());
+                after_word = true;
+            }
+            Item::Break(n) => {
+                result.push_str(&"\n".repeat(*n));
+                after_word = false;
+            }
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn both(t: &str) -> String {
+        clean(t, true, true)
+    }
+
+    #[test]
+    fn removes_each_filler_with_its_punctuation() {
+        for f in ["um", "uh", "er", "erm", "ah", "hmm", "mm", "umm", "uhh", "Hmmm", "UM"] {
+            assert_eq!(both(&format!("I think, {f}, we should go")), "I think, we should go", "{f}");
+        }
+    }
+
+    #[test]
+    fn keeps_words_that_only_contain_a_filler() {
+        let t = "The umbrella is ahead of the errand, and mom said hm";
+        assert_eq!(clean("Take the umbrella, ahead of the errand. Mommy", true, true), "Take the umbrella, ahead of the errand. Mommy");
+        assert_eq!(both(t), "The umbrella is ahead of the errand, and mom said");
+        assert_eq!(both("I like it, you know, so yes"), "I like it, you know, so yes");
+    }
+
+    #[test]
+    fn fixes_seams_and_capitalises_after_a_removed_filler() {
+        assert_eq!(both("Um, hello there"), "Hello there");
+        assert_eq!(both("I went home. Uh, we stayed."), "I went home. We stayed.");
+        assert_eq!(both("We left um."), "We left.");
+        assert_eq!(both("Well, um, okay"), "Well, okay");
+        assert_eq!(both("Um."), "");
+    }
+
+    #[test]
+    fn new_line_and_new_paragraph_with_parakeet_punctuation() {
+        assert_eq!(both("Hello. New line. Thanks."), "Hello.\nThanks.");
+        assert_eq!(both("Hello, new paragraph, thanks for that."), "Hello\n\nThanks for that.");
+        assert_eq!(both("Hello. New paragraph. new line. Bye."), "Hello.\n\n\nBye.");
+    }
+
+    #[test]
+    fn commands_at_the_start_and_end() {
+        assert_eq!(both("New line. Thanks."), "\nThanks.");
+        assert_eq!(both("Thanks. New paragraph."), "Thanks.\n\n");
+    }
+
+    #[test]
+    fn commands_need_the_whole_phrase() {
+        assert_eq!(both("I bought a new linen shirt and a news paragraph"), "I bought a new linen shirt and a news paragraph");
+    }
+
+    #[test]
+    fn scratch_that_deletes_the_sentence_before_it() {
+        assert_eq!(both("I went home. I was tired. Scratch that. I stayed."), "I went home. I stayed.");
+        assert_eq!(both("I went home, scratch that, I stayed."), "I stayed.");
+        assert_eq!(both("First line. New line. Second one. Scratch that. Third."), "First line.\nThird.");
+        assert_eq!(both("Hello world. Scratch that."), "");
+    }
+
+    #[test]
+    fn each_flag_off_leaves_its_part() {
+        assert_eq!(clean("Um, hello. New line. Bye.", false, true), "Um, hello.\nBye.");
+        assert_eq!(clean("Um, hello. New line. Bye.", true, false), "Hello. New line. Bye.");
+        assert_eq!(clean("Um, new line", false, false), "Um, new line");
+    }
+
+    #[test]
+    fn text_with_nothing_to_clean_is_unchanged() {
+        assert_eq!(both("Nothing   to clean here.\n"), "Nothing   to clean here.\n");
+    }
+}

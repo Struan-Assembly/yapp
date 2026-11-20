@@ -41,6 +41,10 @@ pub struct Settings {
     pub vocabulary: Vec<VocabRule>,
     /// Keep recent dictations in memory so they can be copied again.
     pub keep_history: bool,
+    /// Drop um, uh and er from the transcript.
+    pub remove_fillers: bool,
+    /// Act on spoken "new line", "new paragraph" and "scratch that".
+    pub spoken_commands: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -69,6 +73,8 @@ impl Default for Settings {
             start_sound: false,
             vocabulary: Vec::new(),
             keep_history: true,
+            remove_fillers: true,
+            spoken_commands: true,
         }
     }
 }
@@ -114,5 +120,6 @@ mod tests {
         assert_eq!(s.shortcut, ["F5"]);
         assert_eq!(s.mode, Mode::Toggle);
         assert!(s.vocabulary.is_empty());
+        assert!(s.remove_fillers && s.spoken_commands);
     }
 }

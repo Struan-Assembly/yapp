@@ -2,6 +2,7 @@
 //! builds and tests on any platform.
 
 pub mod audio;
+pub mod cleanup;
 pub mod engine;
 pub mod vocab;
 pub mod wav;

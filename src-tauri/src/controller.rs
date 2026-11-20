@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use yapp_core::{audio, vocab, Engine, SAMPLE_RATE};
+use yapp_core::{audio, cleanup, vocab, Engine, SAMPLE_RATE};
 
 use crate::history::{Entry, History};
 use crate::hotkey::{Hotkey, HotkeyEvent};
@@ -217,10 +217,20 @@ impl Controller {
             let result = this.transcribe(recording.samples, recording.rate);
             match result {
                 Ok(Some(text)) => {
-                    let (output, rules) = {
+                    let (output, rules, fillers, commands) = {
                         let s = this.settings.lock().unwrap();
-                        (s.output, s.vocabulary.iter().map(Into::into).collect::<Vec<_>>())
+                        (
+                            s.output,
+                            s.vocabulary.iter().map(Into::into).collect::<Vec<_>>(),
+                            s.remove_fillers,
+                            s.spoken_commands,
+                        )
                     };
+                    let text = cleanup::clean(&text, fillers, commands);
+                    if text.trim().is_empty() {
+                        this.set_phase(Phase::Idle);
+                        return;
+                    }
                     let text = vocab::apply(&text, &rules);
                     this.remember(&text);
                     let output = if permissions::accessibility_granted() {

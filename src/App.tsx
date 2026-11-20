@@ -177,6 +177,20 @@ export function App() {
                   </button>
                 </div>
               </div>
+              <ToggleRow
+                id="fillers"
+                title="Remove filler words"
+                hint="Drops um, uh and er."
+                checked={settings.removeFillers}
+                onChange={(removeFillers) => save({ removeFillers })}
+              />
+              <ToggleRow
+                id="commands"
+                title="Spoken commands"
+                hint="Say new line, new paragraph or scratch that."
+                checked={settings.spokenCommands}
+                onChange={(spokenCommands) => save({ spokenCommands })}
+              />
             </div>
           </section>
 
