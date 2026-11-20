@@ -152,6 +152,13 @@ pub fn run() {
             app.manage(ctl.clone());
             ctl.start();
 
+            // Settings calls commands that need the controller as soon as its
+            // page loads, so its window is built only once the controller is
+            // managed. Built by Tauri at startup, it could load first and fail.
+            if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") {
+                tauri::WebviewWindowBuilder::from_config(&handle, cfg)?.build()?;
+            }
+
             let _ = ctl.tray.set(tray::create(&handle)?);
             let hk = {
                 let ctl = ctl.clone();

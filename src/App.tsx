@@ -91,9 +91,9 @@ export function App() {
       <div className="scroll">
         <main className="page">
           <header className="masthead" data-tauri-drag-region>
-            <AppTile size={38} />
+            <AppTile size={34} />
             <span className="wordmark">
-              <Wordmark height={24} />
+              <Wordmark height={22} />
             </span>
             <span className={`status ${statusClass}`}>
               <span className="dot" />
@@ -103,6 +103,13 @@ export function App() {
 
           {error && (
             <div className="banner" role="alert">
+              <span className="icon">
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <circle cx="8" cy="8" r="7" fill="currentColor" />
+                  <rect x="7.1" y="3.8" width="1.8" height="5.4" rx="0.9" fill="#fff" />
+                  <circle cx="8" cy="11.6" r="1.05" fill="#fff" />
+                </svg>
+              </span>
               <p>{error}</p>
               <button onClick={() => setError(null)}>Dismiss</button>
             </div>
@@ -114,8 +121,10 @@ export function App() {
               <div className="card">
                 <ModelStep model={model} />
                 {perms.needsAccessibility && (
-                  <div className={`step ${perms.accessibility ? "done" : ""}`}>
-                    <span className="num">{perms.accessibility ? "✓" : "2"}</span>
+                  <div
+                    className={`step ${perms.accessibility ? "done" : model.installed ? "current" : ""}`}
+                  >
+                    <span className="num">{perms.accessibility ? <Tick /> : "2"}</span>
                     <div className="text">
                       <div className="title">Allow Accessibility</div>
                       <div className="hint">
@@ -249,11 +258,26 @@ export function App() {
   );
 }
 
+function Tick() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-label="Done">
+      <path
+        d="M2.5 6.3l2.3 2.3 4.7-5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function ModelStep({ model }: { model: ModelStatus }) {
   const pct = model.total > 0 ? (model.downloaded / model.total) * 100 : 0;
   return (
-    <div className={`step ${model.installed ? "done" : ""}`}>
-      <span className="num">{model.installed ? "✓" : "1"}</span>
+    <div className={`step ${model.installed ? "done" : "current"}`}>
+      <span className="num">{model.installed ? <Tick /> : "1"}</span>
       <div className="text">
         <div className="title">Download the speech model</div>
         <div className="hint">

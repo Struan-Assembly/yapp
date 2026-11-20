@@ -1,5 +1,5 @@
 # Settings window as it opens: window chrome, title bar zone and material.
-waitfor Shortcut
+# The webview contents are not in the macOS control tree, so wait instead of waitfor.
+wait 2000
 wait 1500
 shot settings
-tree

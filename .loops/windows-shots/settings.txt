@@ -1,5 +1,11 @@
-# Settings window as it opens: window chrome, title bar zone and material.
+# Settings at first run, then after the model download in the ready state.
 waitfor Shortcut
 wait 1500
-shot settings
-tree
+shot settings-first-run
+click Download
+waitfor Download progress
+wait 1500
+shot settings-downloading
+waitfor Ready · hold Right Ctrl
+wait 1000
+shot settings-ready
