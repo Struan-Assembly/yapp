@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
+use crate::style::{self, Style};
 use crate::{audio, cleanup, vocab, Engine, SAMPLE_RATE};
 
 /// Least speech, in milliseconds, that counts as a dictation.
@@ -19,6 +20,19 @@ pub struct Options<'a> {
     pub remove_fillers: bool,
     pub spoken_commands: bool,
     pub rules: &'a [vocab::Rule],
+    /// How to shape the text for the app it goes into. None leaves it as transcribed.
+    pub style: Option<Style>,
+}
+
+/// What a dictation produced along the way, for the test lab. Holds text and
+/// audio, so it is only kept when the user asks for that.
+#[derive(Clone, Debug, Default)]
+pub struct Trace {
+    /// 16 kHz audio sent to the model, after trimming silence. Empty when
+    /// there was no speech.
+    pub speech: Vec<f32>,
+    /// What the model wrote, before cleanup, style and vocabulary.
+    pub transcript: String,
 }
 
 /// How long each stage took. Never holds transcript text.
@@ -90,6 +104,19 @@ pub fn run<E: DerefMut<Target = Engine>>(
     engine: impl FnOnce() -> Result<E>,
     t: &mut Timings,
 ) -> Result<Option<String>> {
+    run_traced(samples, rate, opts, engine, t, &mut Trace::default())
+}
+
+/// Like [`run`], and also fills `trace` with the audio sent to the model and
+/// the raw transcript.
+pub fn run_traced<E: DerefMut<Target = Engine>>(
+    samples: &[f32],
+    rate: u32,
+    opts: &Options,
+    engine: impl FnOnce() -> Result<E>,
+    t: &mut Timings,
+    trace: &mut Trace,
+) -> Result<Option<String>> {
     t.audio = Duration::from_secs_f64(samples.len() as f64 / rate.max(1) as f64);
     let clock = Instant::now();
     let audio16 = audio::resample(samples, rate, SAMPLE_RATE);
@@ -109,6 +136,8 @@ pub fn run<E: DerefMut<Target = Engine>>(
     t.engine = clock.elapsed();
     let text = engine.transcribe_timed(&speech, t)?;
     drop(engine);
+    trace.speech = speech;
+    trace.transcript = text.clone();
 
     let clock = Instant::now();
     let text = cleanup::clean(&text, opts.remove_fillers, opts.spoken_commands);
@@ -116,6 +145,12 @@ pub fn run<E: DerefMut<Target = Engine>>(
     if text.trim().is_empty() {
         return Ok(None);
     }
+    // Style comes before vocabulary, so a name written with capitals is
+    // never lowercased by the plain style.
+    let text = match opts.style {
+        Some(s) => style::apply(&text, s),
+        None => text,
+    };
     let clock = Instant::now();
     let text = vocab::apply(&text, opts.rules);
     t.vocab = clock.elapsed();

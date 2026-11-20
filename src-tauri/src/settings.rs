@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use yapp_core::style::Style;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -45,6 +46,31 @@ pub struct Settings {
     pub remove_fillers: bool,
     /// Act on spoken "new line", "new paragraph" and "scratch that".
     pub spoken_commands: bool,
+    /// Shape the text for the app it goes into (sentences, casual, plain).
+    pub match_app_style: bool,
+    /// Styles the user picked for apps, over the built-in ones.
+    pub app_styles: Vec<AppStyle>,
+    /// Keep each recording and its text in the test lab folder.
+    pub save_recordings: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AppStyle {
+    /// The app's id: its program file on Windows, its bundle id on macOS.
+    pub app: String,
+    pub style: Style,
+}
+
+impl Settings {
+    /// The style for text going into `app`, or None to leave it as
+    /// transcribed.
+    pub fn style_for(&self, app: Option<&str>) -> Option<Style> {
+        if !self.match_app_style {
+            return None;
+        }
+        let Some(id) = app else { return Some(Style::Sentences) };
+        Some(self.app_styles.iter().find(|a| a.app == id).map_or_else(|| crate::apps::default_style(id), |a| a.style))
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -75,6 +101,9 @@ impl Default for Settings {
             keep_history: true,
             remove_fillers: true,
             spoken_commands: true,
+            match_app_style: true,
+            app_styles: Vec::new(),
+            save_recordings: false,
         }
     }
 }
@@ -121,5 +150,17 @@ mod tests {
         assert_eq!(s.mode, Mode::Toggle);
         assert!(s.vocabulary.is_empty());
         assert!(s.remove_fillers && s.spoken_commands);
+        assert!(s.match_app_style && !s.save_recordings);
+    }
+
+    #[test]
+    fn picked_styles_win_over_built_in_ones() {
+        let mut s = Settings::default();
+        assert_eq!(s.style_for(Some("slack.exe")), Some(Style::Casual));
+        assert_eq!(s.style_for(None), Some(Style::Sentences));
+        s.app_styles.push(AppStyle { app: "slack.exe".into(), style: Style::Sentences });
+        assert_eq!(s.style_for(Some("slack.exe")), Some(Style::Sentences));
+        s.match_app_style = false;
+        assert_eq!(s.style_for(Some("slack.exe")), None);
     }
 }

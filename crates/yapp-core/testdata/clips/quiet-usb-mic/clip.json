@@ -1,0 +1,4 @@
+{
+  "expected": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+  "note": "Speech around -50 dBFS, like a USB mic at a low input level. Whole sentences were dropped as silence before 0.7."
+}

@@ -1,7 +1,9 @@
+mod apps;
 mod clipboard;
 mod controller;
 mod history;
 mod hotkey;
+mod lab;
 mod logging;
 mod models;
 mod paste;
@@ -77,6 +79,67 @@ fn mic_health(ctl: Ctl) -> recorder::MicHealth {
 #[tauri::command]
 fn current_problem(ctl: Ctl) -> Option<problem::Problem> {
     ctl.problem()
+}
+
+/// Apps Yapp has typed into, with their writing style.
+#[tauri::command]
+fn list_apps(ctl: Ctl) -> Vec<controller::AppRow> {
+    ctl.apps()
+}
+
+/// Opens the microphone for the level meter in Settings, or stops.
+#[tauri::command]
+fn mic_monitor(ctl: Ctl, on: bool) {
+    ctl.mic_monitor(on);
+}
+
+#[tauri::command]
+fn mic_level(ctl: Ctl) -> f32 {
+    ctl.mic_level()
+}
+
+#[tauri::command]
+fn lab_list(app: AppHandle) -> Vec<lab::Clip> {
+    lab::list(&controller::data_dir(&app))
+}
+
+#[tauri::command]
+fn lab_set_expected(app: AppHandle, id: String, expected: Option<String>) -> Result<lab::Clip, String> {
+    lab::set_expected(&controller::data_dir(&app), &id, expected).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn lab_delete(app: AppHandle, id: String) -> Result<(), String> {
+    lab::delete(&controller::data_dir(&app), &id).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn lab_delete_all(app: AppHandle) -> Result<(), String> {
+    lab::delete_all(&controller::data_dir(&app)).map_err(|e| format!("{e:#}"))
+}
+
+/// A clip's recording as WAV bytes, for playing it on the page.
+#[tauri::command]
+fn lab_audio(app: AppHandle, id: String) -> Result<tauri::ipc::Response, String> {
+    let dir = lab::dir(&controller::data_dir(&app), &id).map_err(|e| format!("{e:#}"))?;
+    let bytes = std::fs::read(dir.join(yapp_core::lab::RECORDING)).map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+fn lab_open_folder(app: AppHandle) -> Result<(), String> {
+    lab::open_folder(&controller::data_dir(&app)).map_err(|e| format!("{e:#}"))
+}
+
+/// Runs every marked clip again with the current settings. Off the main
+/// thread: it transcribes each clip.
+#[tauri::command]
+async fn lab_run(ctl: tauri::State<'_, Arc<Controller>>) -> Result<Vec<lab::Rerun>, String> {
+    let ctl = ctl.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || ctl.lab_rerun())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -296,6 +359,16 @@ pub fn run() {
             hotkey_health,
             mic_health,
             current_problem,
+            list_apps,
+            mic_monitor,
+            mic_level,
+            lab_list,
+            lab_set_expected,
+            lab_delete,
+            lab_delete_all,
+            lab_audio,
+            lab_open_folder,
+            lab_run,
             get_history,
             copy_history_item,
             clear_history,

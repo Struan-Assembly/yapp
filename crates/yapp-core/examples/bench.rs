@@ -28,7 +28,7 @@ fn main() -> anyhow::Result<()> {
     println!("warm-up {}", ms(clock.elapsed()));
     let engine = Mutex::new(e);
 
-    let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[] };
+    let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], style: None };
     // Each run is 0.1 s shorter than the one before: real dictations never
     // repeat a length, and ONNX Runtime does extra work on a shape it has not seen.
     let step = rate as usize / 10;

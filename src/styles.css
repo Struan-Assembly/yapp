@@ -38,6 +38,7 @@
   --coral-ink: #c4352b;
   --coral-wash: rgba(255, 90, 78, 0.12);
   --green: #1e8a64;
+  --amber: #8a6200;
 
   --switch-off: rgba(10, 43, 50, 0.15);
   --switch-on: #13505a;
@@ -94,6 +95,7 @@
     --coral-ink: #ff958c;
     --coral-wash: rgba(255, 106, 94, 0.14);
     --green: #4cc597;
+    --amber: #e3b45c;
 
     --switch-off: rgba(255, 255, 255, 0.15);
     --switch-on: #2a8592;
@@ -1479,4 +1481,204 @@ body.overlay {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Microphone test: a level meter with a mark at a good speaking level. */
+
+.meter {
+  position: relative;
+  flex: none;
+  width: 96px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--well);
+  overflow: hidden;
+}
+
+.meter span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--teal-ink);
+  border-radius: 3px;
+  transition: width 0.06s linear;
+}
+
+.meter i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: var(--ink);
+  opacity: 0.35;
+}
+
+.verdict.good {
+  color: var(--green);
+}
+
+.verdict.meh {
+  color: var(--amber);
+}
+
+.verdict.bad {
+  color: var(--coral-ink);
+}
+
+/* Styles page. */
+
+.group.dim {
+  opacity: 0.5;
+}
+
+.style-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sample {
+  flex: none;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--well);
+  color: var(--ink-2);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+
+/* Test lab: one block per recording. */
+
+.clip-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+}
+
+.clip {
+  padding: 10px 10px 12px;
+  border-radius: var(--radius-sm);
+  position: relative;
+}
+
+.clip + .clip::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 10px;
+  right: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.clip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.clip-head time {
+  flex: none;
+  color: var(--ink-2);
+  font-size: var(--fs-small);
+  font-weight: var(--fw-strong);
+  white-space: nowrap;
+}
+
+.facts {
+  flex: 1;
+  min-width: 0;
+  color: var(--faint);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.play {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--teal-wash);
+  color: var(--teal-ink);
+  cursor: pointer;
+}
+
+.play:hover,
+.play.on {
+  background: var(--teal);
+  color: var(--cream);
+}
+
+.badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: var(--fw-strong);
+  white-space: nowrap;
+}
+
+.badge.good {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 13%, transparent);
+}
+
+.badge.meh {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 13%, transparent);
+}
+
+.badge.bad {
+  color: var(--coral-ink);
+  background: var(--coral-wash);
+}
+
+.clip:hover .remove,
+.clip:focus-within .remove {
+  opacity: 1;
+}
+
+.clip-output {
+  margin: 7px 0 0 32px;
+  color: var(--ink);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.clip-output.none {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.clip-rerun {
+  margin: 4px 0 0 32px;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  line-height: 1.4;
+}
+
+.clip-rerun span {
+  font-weight: var(--fw-strong);
+  color: var(--ink-2);
+}
+
+.clip-said {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0 32px;
+}
+
+.clip-said .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.clip-said .link {
+  flex: none;
+  white-space: nowrap;
 }

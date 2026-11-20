@@ -44,3 +44,40 @@ pub fn read_mono(path: &std::path::Path) -> Result<(Vec<f32>, u32)> {
     }
     bail!("no audio data in WAV file")
 }
+
+/// Writes mono samples as a 16-bit PCM WAV file.
+pub fn write_mono16(path: &std::path::Path, samples: &[f32], rate: u32) -> Result<()> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        out.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
+    }
+    std::fs::write(path, out).with_context(|| format!("writing {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn writes_what_it_reads() {
+        let path = std::env::temp_dir().join(format!("yapp-wav-{}.wav", std::process::id()));
+        let samples: Vec<f32> = (0..800).map(|i| (i as f32 / 40.0).sin() * 0.5).collect();
+        super::write_mono16(&path, &samples, 16_000).unwrap();
+        let (back, rate) = super::read_mono(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(rate, 16_000);
+        assert_eq!(back.len(), samples.len());
+        assert!(back.iter().zip(&samples).all(|(a, b)| (a - b).abs() < 1e-4));
+    }
+}

@@ -4,7 +4,10 @@
 pub mod audio;
 pub mod cleanup;
 pub mod engine;
+pub mod lab;
 pub mod pipeline;
+pub mod score;
+pub mod style;
 pub mod vocab;
 pub mod wav;
 

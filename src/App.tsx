@@ -2,16 +2,21 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKe
 import {
   api,
   onHistory,
+  onLab,
   onModel,
   onProblem,
   onState,
   onWindowFocus,
+  type AppRow,
   type HistoryEntry,
+  type LabClip,
+  type LabRerun,
   type ModelStatus,
   type Permissions,
   type Phase,
   type Problem,
   type Settings,
+  type Style,
   type VocabRule,
 } from "./api";
 import { getVersion } from "@tauri-apps/api/app";
@@ -22,7 +27,21 @@ function formatMB(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
-type Page = "home" | "vocabulary" | "settings";
+type Page = "home" | "vocabulary" | "styles" | "settings" | "lab";
+
+const TITLES: Record<Page, string> = {
+  home: "Home",
+  vocabulary: "Vocabulary",
+  styles: "Styles",
+  settings: "Settings",
+  lab: "Test lab",
+};
+
+const BLURBS: Partial<Record<Page, string>> = {
+  vocabulary: "Names and words Yapp keeps getting wrong. Each one is fixed every time you dictate.",
+  styles: "Yapp shapes what you say to fit the app you're typing into.",
+  lab: "Every dictation, kept with what Yapp wrote. Type what you really said to score it.",
+};
 
 const PAGES: { id: Page; label: string; icon: JSX.Element }[] = [
   {
@@ -57,6 +76,15 @@ const PAGES: { id: Page; label: string; icon: JSX.Element }[] = [
     ),
   },
   {
+    id: "styles",
+    label: "Styles",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M4 5.5h12M4 10h8M4 14.5h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
     id: "settings",
     label: "Settings",
     icon: (
@@ -69,6 +97,23 @@ const PAGES: { id: Page; label: string; icon: JSX.Element }[] = [
         />
         <circle cx="11.5" cy="6" r="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
         <circle cx="8.5" cy="14" r="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      </svg>
+    ),
+  },
+  {
+    id: "lab",
+    label: "Test lab",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+        <path
+          d="M8 3.5h4M8.8 3.5v4.6L4.6 15a1.3 1.3 0 0 0 1.1 2h8.6a1.3 1.3 0 0 0 1.1-2l-4.2-6.9V3.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path d="M6.6 12.5h6.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
       </svg>
     ),
   },
@@ -145,6 +190,11 @@ export function App() {
     [settings],
   );
 
+  // Turning off Save recordings hides the Test lab.
+  useEffect(() => {
+    if (settings && !settings.saveRecordings && page === "lab") setPage("settings");
+  }, [settings, page]);
+
   if (!settings || !model || !perms) {
     return <div className="titlebar" data-tauri-drag-region />;
   }
@@ -164,7 +214,7 @@ export function App() {
           <Wordmark height={20} />
         </span>
         <div className="rail-items">
-          {PAGES.map((p) => (
+          {PAGES.filter((p) => p.id !== "lab" || settings.saveRecordings).map((p) => (
             <button
               key={p.id}
               className="rail-item"
@@ -193,10 +243,8 @@ export function App() {
           <main className="page">
             {page !== "home" && (
               <header className="page-head" data-tauri-drag-region>
-                <h1>{page === "vocabulary" ? "Vocabulary" : "Settings"}</h1>
-                {page === "vocabulary" && (
-                  <p>Names and words Yapp keeps getting wrong. Each one is fixed every time you dictate.</p>
-                )}
+                <h1>{TITLES[page]}</h1>
+                {BLURBS[page] && <p>{BLURBS[page]}</p>}
               </header>
             )}
 
@@ -252,6 +300,10 @@ export function App() {
               <Vocabulary rules={settings.vocabulary} onChange={(vocabulary) => save({ vocabulary })} />
             )}
 
+            {page === "styles" && <Styles settings={settings} save={save} />}
+
+            {page === "lab" && <TestLab onError={setError} />}
+
             {page === "settings" && (
               <>
                 <section className="group">
@@ -298,6 +350,7 @@ export function App() {
                         ]}
                       />
                     </div>
+                    <MicTestRow />
                     <div className="row">
                       <div className="text">
                         <div className="title">When you finish talking</div>
@@ -370,6 +423,30 @@ export function App() {
                       checked={settings.startAtLogin}
                       onChange={(startAtLogin) => save({ startAtLogin })}
                     />
+                  </div>
+                </section>
+
+                <section className="group">
+                  <h2>Testing</h2>
+                  <div className="card">
+                    <ToggleRow
+                      id="recordings"
+                      title="Save recordings"
+                      hint="Keeps every recording and what Yapp wrote in the Test lab, on this computer. Recordings hold everything you say, so turn this off when you're done."
+                      checked={settings.saveRecordings}
+                      onChange={(saveRecordings) => save({ saveRecordings })}
+                    />
+                    {settings.saveRecordings && (
+                      <div className="row">
+                        <div className="text">
+                          <div className="title">Test lab</div>
+                          <div className="hint">Play recordings back and score what Yapp wrote.</div>
+                        </div>
+                        <button className="btn" onClick={() => setPage("lab")}>
+                          Open
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </section>
 
@@ -1011,5 +1088,434 @@ function ShortcutRow(props: { keys: string[]; mac: boolean; onChange: (keys: str
         {capture.capturing ? "Cancel" : "Change"}
       </button>
     </div>
+  );
+}
+
+/** RMS levels for the microphone test. Yapp's silence trim counts anything
+ * from about 0.002 as possible speech; below 0.01 it is easily lost. */
+const QUIET_RMS = 0.01;
+const GOOD_RMS = 0.03;
+const LOUD_RMS = 0.25;
+const TEST_MS = 12_000;
+
+/** Meter position for an RMS level, on a decibel scale from -60 dB to 0. */
+function meterPct(rms: number): number {
+  const db = 20 * Math.log10(Math.max(rms, 1e-6));
+  return Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+}
+
+/** A level meter for the microphone Yapp records from, with a plain verdict. */
+function MicTestRow() {
+  const [testing, setTesting] = useState(false);
+  const [level, setLevel] = useState(0);
+  const [peak, setPeak] = useState<number | null>(null);
+  const [started, setStarted] = useState(0);
+
+  useEffect(() => {
+    if (!testing) return;
+    api.micMonitor(true);
+    setPeak(0);
+    setStarted(Date.now());
+    const begun = Date.now();
+    const poll = setInterval(() => {
+      api.micLevel().then((l) => {
+        setLevel(l);
+        // The level is RMS times four, capped at 1.
+        setPeak((p) => Math.max(p ?? 0, l / 4));
+      });
+      if (Date.now() - begun > TEST_MS) setTesting(false);
+    }, 60);
+    return () => {
+      clearInterval(poll);
+      setLevel(0);
+      api.micMonitor(false);
+    };
+  }, [testing]);
+
+  let hint = "Talk for a few seconds to check that Yapp hears you clearly.";
+  let tone = "";
+  if (peak !== null) {
+    const early = testing && Date.now() - started < 2500;
+    if (testing && peak < QUIET_RMS && early) hint = "Say a sentence at your normal volume.";
+    else if (peak < QUIET_RMS) {
+      hint = "Too quiet. Yapp can lose words. Raise the input level in your sound settings, or move closer.";
+      tone = "bad";
+    } else if (peak < GOOD_RMS) {
+      hint = "A bit quiet, but Yapp can hear you. A higher input level is safer.";
+      tone = "meh";
+    } else if (peak < LOUD_RMS) {
+      hint = "Good level.";
+      tone = "good";
+    } else {
+      hint = "Very loud. Lower the input level if words come out garbled.";
+      tone = "meh";
+    }
+  }
+
+  return (
+    <div className="row">
+      <div className="text">
+        <div className="title">Test microphone</div>
+        <div className={`hint verdict ${tone}`} role="status">
+          {hint}
+        </div>
+      </div>
+      {testing && (
+        <div className="meter" aria-hidden="true">
+          <span style={{ width: `${meterPct(level / 4)}%` }} />
+          <i style={{ left: `${meterPct(GOOD_RMS)}%` }} />
+        </div>
+      )}
+      <button className="btn" onClick={() => setTesting((t) => !t)}>
+        {testing ? "Stop" : "Test"}
+      </button>
+    </div>
+  );
+}
+
+const STYLES: { id: Style; label: string; example: string; hint: string }[] = [
+  { id: "sentences", label: "Sentences", example: "See you at three.", hint: "Email, documents and anything else." },
+  { id: "casual", label: "Casual", example: "See you at three", hint: "Chat. No full stop at the end." },
+  { id: "plain", label: "Plain", example: "see you at three", hint: "Code editors and terminals. No capitals or punctuation." },
+];
+
+const styleLabel = (s: Style) => STYLES.find((x) => x.id === s)?.label ?? s;
+
+/** Writing style per app: the three styles, and the apps Yapp has typed into. */
+function Styles(props: { settings: Settings; save: (patch: Partial<Settings>) => void }) {
+  const { settings, save } = props;
+  const [apps, setApps] = useState<AppRow[] | null>(null);
+
+  useEffect(() => {
+    api.listApps().then(setApps);
+    const un = onWindowFocus(() => api.listApps().then(setApps));
+    return () => {
+      un.then((f) => f());
+    };
+  }, [settings.appStyles, settings.matchAppStyle]);
+
+  const pick = (app: AppRow, style: Style) => {
+    const rest = settings.appStyles.filter((a) => a.app !== app.id);
+    save({ appStyles: style === app.builtIn ? rest : [...rest, { app: app.id, style }] });
+  };
+
+  return (
+    <>
+      <section className="group">
+        <div className="card">
+          <ToggleRow
+            id="match"
+            title="Match the app"
+            hint="When this is off, Yapp types what the speech model wrote, in every app."
+            checked={settings.matchAppStyle}
+            onChange={(matchAppStyle) => save({ matchAppStyle })}
+          />
+        </div>
+      </section>
+
+      <section className={`group ${settings.matchAppStyle ? "" : "dim"}`}>
+        <h2>Styles</h2>
+        <ul className="card style-list">
+          {STYLES.map((s) => (
+            <li className="row" key={s.id}>
+              <div className="text">
+                <div className="title">{s.label}</div>
+                <div className="hint">{s.hint}</div>
+              </div>
+              <span className="sample">{s.example}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className={`group ${settings.matchAppStyle ? "" : "dim"}`}>
+        <h2>Your apps</h2>
+        {apps && apps.length === 0 ? (
+          <div className="card empty">
+            <p>No apps yet. Dictate into an app and it shows up here, so you can pick its style.</p>
+          </div>
+        ) : (
+          <div className="card">
+            {(apps ?? []).map((a, i) => (
+              <div className="row" key={a.id}>
+                <div className="text">
+                  <div className="title" id={`app-${i}-label`}>
+                    {a.name}
+                  </div>
+                  <div className="hint">
+                    {a.style === a.builtIn ? "Yapp's pick" : `Yapp's pick is ${styleLabel(a.builtIn)}`}
+                  </div>
+                </div>
+                <Select
+                  labelledBy={`app-${i}-label`}
+                  value={a.style}
+                  onChange={(v) => pick(a, v as Style)}
+                  options={STYLES.map((s) => ({ value: s.id, label: s.label }))}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function wer(errors: number, words: number): string {
+  return words === 0 ? "" : `${Math.round((errors / words) * 100)}%`;
+}
+
+/** Saved dictations: play each back, mark what was said, score them. */
+function TestLab(props: { onError: (e: string) => void }) {
+  const [clips, setClips] = useState<LabClip[] | null>(null);
+  const [runs, setRuns] = useState<Record<string, LabRerun> | null>(null);
+  const [running, setRunning] = useState(false);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+
+  const load = useCallback(() => {
+    api.labList().then(setClips, (e) => props.onError(String(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    load();
+    const un = onLab(load);
+    return () => {
+      un.then((f) => f());
+      audio.current?.pause();
+    };
+  }, [load]);
+
+  const play = async (id: string) => {
+    audio.current?.pause();
+    if (playing === id) return setPlaying(null);
+    try {
+      const bytes = await api.labAudio(id);
+      const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+      const a = new Audio(url);
+      a.onended = () => {
+        setPlaying(null);
+        URL.revokeObjectURL(url);
+      };
+      audio.current = a;
+      setPlaying(id);
+      await a.play();
+    } catch (e) {
+      setPlaying(null);
+      props.onError(String(e));
+    }
+  };
+
+  const mark = (id: string, expected: string | null) =>
+    api
+      .labSetExpected(id, expected)
+      .then((c) => setClips((cs) => cs?.map((x) => (x.id === id ? c : x)) ?? null))
+      .catch((e) => props.onError(String(e)));
+
+  const remove = (id: string) =>
+    api
+      .labDelete(id)
+      .then(() => setClips((cs) => cs?.filter((x) => x.id !== id) ?? null))
+      .catch((e) => props.onError(String(e)));
+
+  const run = () => {
+    setRunning(true);
+    api
+      .labRun()
+      .then((rs) => setRuns(Object.fromEntries(rs.map((r) => [r.id, r]))))
+      .catch((e) => props.onError(String(e)))
+      .finally(() => setRunning(false));
+  };
+
+  const marked = (clips ?? []).filter((c) => c.expected !== null);
+  const sum = (list: { errors: number | null; words: number | null }[]) =>
+    list.reduce<{ errors: number; words: number }>(
+      (a, c) => ({ errors: a.errors + (c.errors ?? 0), words: a.words + (c.words ?? 0) }),
+      { errors: 0, words: 0 },
+    );
+  const asDictated = sum(marked);
+  const rerun = runs ? sum(Object.values(runs)) : null;
+
+  return (
+    <>
+      <section className="group">
+        <div className="card">
+          <div className="row">
+            <div className="text">
+              <div className="title">
+                {marked.length === 0
+                  ? "No clips scored yet"
+                  : `Word error rate ${wer(asDictated.errors, asDictated.words) || "0%"}`}
+              </div>
+              <div className="hint">
+                {marked.length === 0
+                  ? "Type what you said under a recording to score it."
+                  : `${asDictated.errors} of ${asDictated.words} words wrong across ${marked.length} ${
+                      marked.length === 1 ? "clip" : "clips"
+                    }, as dictated.`}
+                {rerun &&
+                  ` Run again with today's settings: ${wer(rerun.errors, rerun.words) || "0%"} (${rerun.errors} wrong).`}
+              </div>
+            </div>
+            <button className="btn primary" disabled={marked.length === 0 || running} onClick={run}>
+              {running ? "Running…" : "Run again"}
+            </button>
+          </div>
+          <div className="row">
+            <div className="text">
+              <div className="title">Recordings folder</div>
+              <div className="hint">Each clip is a WAV file and a clip.json, for the lab runner in the repo.</div>
+            </div>
+            <button className="btn" onClick={() => api.labOpenFolder().catch((e) => props.onError(String(e)))}>
+              Open folder
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="group">
+        <div className="group-head">
+          <h2>{clips?.length === 1 ? "1 recording" : `${clips?.length ?? 0} recordings`}</h2>
+          {clips && clips.length > 0 && (
+            <button
+              className="link"
+              onClick={() =>
+                api
+                  .labDeleteAll()
+                  .then(() => {
+                    setClips([]);
+                    setRuns(null);
+                  })
+                  .catch((e) => props.onError(String(e)))
+              }
+            >
+              Delete all
+            </button>
+          )}
+        </div>
+        {clips && clips.length === 0 ? (
+          <div className="card empty">
+            <p>Nothing saved yet. Dictate anywhere and each recording shows up here.</p>
+          </div>
+        ) : (
+          <ul className="card clip-list">
+            {(clips ?? []).map((c) => (
+              <ClipRow
+                key={c.id}
+                clip={c}
+                rerun={runs?.[c.id]}
+                playing={playing === c.id}
+                onPlay={() => play(c.id)}
+                onMark={(e) => mark(c.id, e)}
+                onDelete={() => remove(c.id)}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+function ClipRow(props: {
+  clip: LabClip;
+  rerun?: LabRerun;
+  playing: boolean;
+  onPlay: () => void;
+  onMark: (expected: string | null) => void;
+  onDelete: () => void;
+}) {
+  const { clip, rerun } = props;
+  const [said, setSaid] = useState(clip.expected ?? "");
+  useEffect(() => setSaid(clip.expected ?? ""), [clip.expected]);
+
+  const commit = () => {
+    const next = said.trim();
+    if (next === (clip.expected ?? "") && (clip.expected !== null || next === "")) return;
+    props.onMark(next === "" ? null : next);
+  };
+  const facts = [
+    clip.appName || null,
+    clip.mic || null,
+    `${clip.audioSecs.toFixed(1)}s`,
+    Number.isFinite(clip.loudestDb) && clip.loudestDb > -120 ? `loudest ${Math.round(clip.loudestDb)} dB` : null,
+  ].filter(Boolean);
+  const quiet = clip.loudestDb < -40;
+
+  return (
+    <li className="clip">
+      <div className="clip-head">
+        <button
+          className={`play ${props.playing ? "on" : ""}`}
+          aria-label={props.playing ? "Stop" : "Play recording"}
+          title={props.playing ? "Stop" : "Play"}
+          onClick={props.onPlay}
+        >
+          {props.playing ? (
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <rect x="1.5" y="1.5" width="7" height="7" rx="1.2" fill="currentColor" />
+            </svg>
+          ) : (
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <path d="M2.5 1.4v7.2a.5.5 0 0 0 .76.43l5.8-3.6a.5.5 0 0 0 0-.86L3.26.97a.5.5 0 0 0-.76.43z" fill="currentColor" />
+            </svg>
+          )}
+        </button>
+        <time dateTime={new Date(clip.at).toISOString()}>
+          {dayLabel(clip.at, Date.now())}, {clock(clip.at)}
+        </time>
+        <span className="facts">{facts.join(" · ")}</span>
+        {clip.output === null && <span className="badge bad">No speech</span>}
+        {quiet && <span className="badge meh">Quiet</span>}
+        {clip.errors !== null && clip.words !== null && (
+          <span className={`badge ${clip.errors === 0 ? "good" : "bad"}`}>
+            {clip.words === 0
+              ? clip.errors === 0
+                ? "Correct"
+                : "Wrote text"
+              : clip.errors === 0
+                ? "Perfect"
+                : `${clip.errors} of ${clip.words} wrong`}
+          </span>
+        )}
+        <button className="remove" aria-label="Delete recording" title="Delete" onClick={props.onDelete}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </button>
+      </div>
+      <p className={`clip-output ${clip.output === null ? "none" : ""}`}>{clip.output ?? "Yapp heard no speech."}</p>
+      {rerun && (
+        <p className="clip-rerun">
+          <span>Now:</span> {rerun.output ?? "no speech"}
+          {rerun.words > 0 && ` (${wer(rerun.errors, rerun.words)} wrong)`}
+        </p>
+      )}
+      <div className="clip-said">
+        <input
+          className="field"
+          aria-label="What you said"
+          placeholder={clip.expected === "" ? "Nobody spoke" : "What you really said"}
+          spellCheck={false}
+          value={said}
+          onChange={(e) => setSaid(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          }}
+        />
+        {clip.output !== null && said === "" && clip.expected === null && (
+          <button className="link" onClick={() => props.onMark(clip.output)}>
+            It's right
+          </button>
+        )}
+        {clip.expected === null && said === "" && (
+          <button className="link" onClick={() => props.onMark("")}>
+            Nobody spoke
+          </button>
+        )}
+      </div>
+    </li>
   );
 }

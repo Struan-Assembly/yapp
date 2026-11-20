@@ -8,17 +8,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use yapp_core::pipeline::{self, ms, Timings};
+use yapp_core::pipeline::{self, ms, Timings, Trace};
 use yapp_core::Engine;
 
 use crate::history::{Entry, History};
 use crate::hotkey::{Health, Hotkey, HotkeyEvent};
 use crate::problem::{self, Problem};
-use crate::recorder::{MicHealth, Recorder};
+use crate::recorder::{MicHealth, Recorder, Recording};
 use crate::settings::{self, Mode, Settings};
 use crate::system_events::{self, SystemEvent};
 use crate::tray::Tray;
-use crate::{models, paste, permissions, sound};
+use crate::{apps, lab, models, paste, permissions, sound};
 
 /// Presses shorter than this in hold mode are treated as accidental.
 const MIN_HOLD: Duration = Duration::from_millis(250);
@@ -69,6 +69,25 @@ pub struct ModelStatus {
     pub downloaded: u64,
     pub total: u64,
     pub error: Option<String>,
+}
+
+/// What a saved test lab clip is made from.
+struct ClipParts<'a> {
+    recording: &'a Recording,
+    trace: &'a Trace,
+    t: &'a Timings,
+    app: Option<&'a apps::App>,
+    style: Option<yapp_core::style::Style>,
+}
+
+/// An app in the Styles list.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppRow {
+    pub id: String,
+    pub name: String,
+    pub style: yapp_core::style::Style,
+    pub built_in: yapp_core::style::Style,
 }
 
 /// The engine lock, held while the engine is known to be loaded.
@@ -266,6 +285,16 @@ impl Controller {
         self.hotkey_health.lock().unwrap().0.clone()
     }
 
+    /// Opens the microphone for the level meter in Settings, or stops.
+    pub fn mic_monitor(&self, on: bool) {
+        self.recorder.monitor(on);
+    }
+
+    /// The microphone's level now, 0.0 to 1.0.
+    pub fn mic_level(&self) -> f32 {
+        self.recorder.level()
+    }
+
     /// Whether Yapp can record: working, no microphone, or failed with a reason.
     pub fn mic_health(&self) -> MicHealth {
         self.recorder.health()
@@ -395,27 +424,49 @@ impl Controller {
             return;
         }
         self.set_phase(Phase::Transcribing);
+        // The app in front now gets the paste.
+        let app = apps::foreground();
         let this = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(tail);
             let recording = this.recorder.stop();
             // Release to here includes the tail.
             let stopped = released.elapsed();
-            let (output, rules, remove_fillers, spoken_commands) = {
+            let (output, rules, remove_fillers, spoken_commands, style, save_clip) = {
                 let s = this.settings.lock().unwrap();
                 (
                     s.output,
                     s.vocabulary.iter().map(Into::into).collect::<Vec<_>>(),
                     s.remove_fillers,
                     s.spoken_commands,
+                    s.style_for(app.as_ref().map(|a| a.id.as_str())),
+                    s.save_recordings,
                 )
             };
-            let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules };
+            let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules, style };
             // Release to here: the tail, stopping the recorder, the phase change and the thread start.
             let begun = released.elapsed();
             let mut t = Timings::default();
-            let result =
-                pipeline::run(&recording.samples, recording.rate, &opts, || this.loaded_engine(), &mut t);
+            let mut trace = Trace::default();
+            let result = pipeline::run_traced(
+                &recording.samples,
+                recording.rate,
+                &opts,
+                || this.loaded_engine(),
+                &mut t,
+                &mut trace,
+            );
+            if let (Some(a), Ok(Some(_))) = (&app, &result) {
+                if let Err(e) = apps::remember(&config_dir(&this.app), a) {
+                    log::warn!("couldn't remember the app: {e:#}");
+                }
+            }
+            if save_clip {
+                if let Ok(out) = &result {
+                    let clip = ClipParts { recording: &recording, trace: &trace, t: &t, app: app.as_ref(), style };
+                    this.save_clip(clip, out.as_deref());
+                }
+            }
             match result {
                 Ok(Some(text)) => {
                     let output = if permissions::accessibility_granted() {
@@ -461,6 +512,66 @@ impl Controller {
                 }
             }
         });
+    }
+
+    /// Saves a dictation to the test lab. Runs after the text is delivered, so
+    /// it never slows a dictation down.
+    fn save_clip(&self, c: ClipParts, output: Option<&str>) {
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let info = yapp_core::lab::ClipInfo {
+            at,
+            output: output.map(str::to_string),
+            transcript: c.trace.transcript.clone(),
+            mic: c.recording.device.clone(),
+            app: c.app.map(|a| a.id.clone()).unwrap_or_default(),
+            app_name: c.app.map(|a| a.name.clone()).unwrap_or_default(),
+            style: c.style,
+            loudest_db: c.t.loudest_db,
+            audio_secs: c.t.audio.as_secs_f32(),
+            speech_secs: c.t.speech.as_secs_f32(),
+            timings: c.t.to_string(),
+            ..Default::default()
+        };
+        let root = lab::root(&data_dir(&self.app));
+        match yapp_core::lab::save_new(&root, &info, &c.recording.samples, c.recording.rate, c.trace) {
+            Ok(_) => {
+                let _ = self.app.emit("yapp://lab", ());
+            }
+            Err(e) => log::warn!("couldn't save the recording to the test lab: {e:#}"),
+        }
+    }
+
+    /// Runs every marked test lab clip again with the current settings and
+    /// each clip's own style.
+    pub fn lab_rerun(&self) -> anyhow::Result<Vec<lab::Rerun>> {
+        let data = data_dir(&self.app);
+        let (rules, remove_fillers, spoken_commands) = {
+            let s = self.settings.lock().unwrap();
+            (s.vocabulary.iter().map(Into::into).collect::<Vec<_>>(), s.remove_fillers, s.spoken_commands)
+        };
+        let mut out = Vec::new();
+        for clip in lab::list(&data) {
+            let Some(expected) = clip.info.expected.clone() else { continue };
+            let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules, style: clip.info.style };
+            let (output, _) = yapp_core::lab::rerun(&lab::dir(&data, &clip.id)?, &opts, || self.loaded_engine())?;
+            let (errors, words) = yapp_core::score::errors(&expected, output.as_deref().unwrap_or(""));
+            out.push(lab::Rerun { id: clip.id, output, errors, words });
+        }
+        Ok(out)
+    }
+
+    /// Apps Yapp has typed into, newest first, with the style each gets.
+    pub fn apps(&self) -> Vec<AppRow> {
+        let s = self.settings.lock().unwrap().clone();
+        apps::load(&config_dir(&self.app))
+            .into_iter()
+            .map(|a| AppRow {
+                style: s.style_for(Some(&a.id)).unwrap_or_default(),
+                built_in: apps::default_style(&a.id),
+                id: a.id,
+                name: a.name,
+            })
+            .collect()
     }
 
     /// The engine, under its lock, loading it first if it is not loaded yet.

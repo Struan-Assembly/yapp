@@ -5,6 +5,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 export type Mode = "hold" | "toggle";
 export type Output = "paste" | "copy";
 export type Phase = "idle" | "starting" | "recording" | "transcribing";
+/** How text is shaped for the app it goes into. */
+export type Style = "sentences" | "casual" | "plain";
 
 export interface Settings {
   shortcut: string[];
@@ -19,6 +21,51 @@ export interface Settings {
   keepHistory: boolean;
   removeFillers: boolean;
   spokenCommands: boolean;
+  matchAppStyle: boolean;
+  /** Styles picked for apps, over the built-in ones. */
+  appStyles: AppStyle[];
+  saveRecordings: boolean;
+}
+
+export interface AppStyle {
+  app: string;
+  style: Style;
+}
+
+/** An app Yapp has typed into. */
+export interface AppRow {
+  id: string;
+  name: string;
+  style: Style;
+  builtIn: Style;
+}
+
+/** A dictation saved in the test lab. */
+export interface LabClip {
+  id: string;
+  at: number;
+  /** What was really said. null until marked; "" means nobody spoke. */
+  expected: string | null;
+  /** What Yapp delivered. null when it found no speech. */
+  output: string | null;
+  transcript: string;
+  mic: string;
+  app: string;
+  appName: string;
+  style: Style | null;
+  loudestDb: number;
+  audioSecs: number;
+  speechSecs: number;
+  errors: number | null;
+  words: number | null;
+}
+
+/** A marked clip run again with the current settings. */
+export interface LabRerun {
+  id: string;
+  output: string | null;
+  errors: number;
+  words: number;
 }
 
 /** A recent dictation, kept in memory only. `at` is unix milliseconds. */
@@ -76,6 +123,16 @@ export const api = {
   copyHistoryItem: (at: number) => invoke<void>("copy_history_item", { at }),
   clearHistory: () => invoke<void>("clear_history"),
   currentProblem: () => invoke<Problem | null>("current_problem"),
+  listApps: () => invoke<AppRow[]>("list_apps"),
+  micMonitor: (on: boolean) => invoke<void>("mic_monitor", { on }),
+  micLevel: () => invoke<number>("mic_level"),
+  labList: () => invoke<LabClip[]>("lab_list"),
+  labSetExpected: (id: string, expected: string | null) => invoke<LabClip>("lab_set_expected", { id, expected }),
+  labDelete: (id: string) => invoke<void>("lab_delete", { id }),
+  labDeleteAll: () => invoke<void>("lab_delete_all"),
+  labAudio: (id: string) => invoke<ArrayBuffer>("lab_audio", { id }),
+  labOpenFolder: () => invoke<void>("lab_open_folder"),
+  labRun: () => invoke<LabRerun[]>("lab_run"),
   windowMaterial: () => invoke<"vibrancy" | "mica" | "none">("window_material"),
 };
 
@@ -97,6 +154,11 @@ export function onHistory(cb: (entries: HistoryEntry[]) => void): Promise<Unlist
 
 export function onLevel(cb: (level: number) => void): Promise<UnlistenFn> {
   return listen<number>("yapp://level", (e) => cb(e.payload));
+}
+
+/** Fires when a dictation is saved to the test lab. */
+export function onLab(cb: () => void): Promise<UnlistenFn> {
+  return listen("yapp://lab", () => cb());
 }
 
 /** Fires when this native window gains focus. */

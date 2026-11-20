@@ -42,6 +42,8 @@ const MAX_FIRST_AUDIO_MS: u64 = 15_000;
 /// How long a recording may wait for the microphone to open and deliver its
 /// first audio: longer than the longest first-audio wait plus the retries.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
+/// The level meter closes the microphone by itself after this long.
+const MONITOR_FOR: Duration = Duration::from_secs(30);
 /// How often the microphone's presence is checked while idle.
 const HEALTH_CHECK: Duration = Duration::from_secs(2);
 /// Callback level (RMS) above which audio may be speech: -40 dBFS, the bar
@@ -69,6 +71,8 @@ const KEEP_OPEN_CHECK: Duration = Duration::from_secs(1);
 pub struct Recording {
     pub samples: Vec<f32>,
     pub rate: u32,
+    /// The microphone it came from.
+    pub device: String,
 }
 
 enum Command {
@@ -76,6 +80,8 @@ enum Command {
     Stop(Sender<Recording>),
     /// Keep the microphone open permanently (instant start) or not.
     KeepOpen(bool, Option<String>),
+    /// Open the microphone for the level meter in Settings, or stop.
+    Monitor(bool),
     System(SystemEvent),
 }
 
@@ -243,6 +249,7 @@ impl Recorder {
             level: level.clone(),
             lost: lost.clone(),
             reopen_failing: false,
+            monitor_until: None,
             epoch: epoch.clone(),
             grace: HashMap::new(),
             health: health.clone(),
@@ -290,15 +297,21 @@ impl Recorder {
     pub fn stop(&self) -> Recording {
         let (tx, rx) = channel();
         if self.tx.send(Command::Stop(tx)).is_err() {
-            return Recording { samples: Vec::new(), rate: 16_000 };
+            return Recording { samples: Vec::new(), rate: 16_000, device: String::new() };
         }
-        rx.recv().unwrap_or(Recording { samples: Vec::new(), rate: 16_000 })
+        rx.recv().unwrap_or(Recording { samples: Vec::new(), rate: 16_000, device: String::new() })
     }
 
     /// Keeps the microphone open permanently (instant start) or lets it
     /// close after the warm period.
     pub fn keep_open(&self, on: bool, device: Option<String>) {
         let _ = self.tx.send(Command::KeepOpen(on, device));
+    }
+
+    /// Opens the microphone for the level meter, or stops. It stops by itself
+    /// after 30 seconds.
+    pub fn monitor(&self, on: bool) {
+        let _ = self.tx.send(Command::Monitor(on));
     }
 
     /// Recent input level, 0.0 to 1.0.
@@ -328,6 +341,8 @@ struct Worker {
     lost: Arc<AtomicBool>,
     /// Instant start couldn't reopen the microphone; logged once.
     reopen_failing: bool,
+    /// The level meter holds the microphone open until then.
+    monitor_until: Option<Instant>,
     /// Bumped on every system event that invalidates streams.
     epoch: Arc<AtomicU64>,
     /// Learned first-audio wait per device name.
@@ -343,7 +358,7 @@ impl Worker {
             let capturing = self.capturing();
             let check_at = if capturing {
                 Instant::now() + CAPTURE_CHECK
-            } else if self.keep_open {
+            } else if self.keep_open || self.monitoring() {
                 Instant::now() + KEEP_OPEN_CHECK
             } else {
                 Instant::now() + HEALTH_CHECK
@@ -362,6 +377,7 @@ impl Worker {
                     let _ = reply.send(self.stop());
                 }
                 Ok(Command::KeepOpen(on, device)) => self.set_keep_open(on, device),
+                Ok(Command::Monitor(on)) => self.set_monitor(on),
                 Ok(Command::System(e)) => self.on_system(e),
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => self.tick(),
@@ -371,6 +387,26 @@ impl Worker {
 
     fn capturing(&self) -> bool {
         self.live.as_ref().is_some_and(Live::capturing)
+    }
+
+    fn monitoring(&self) -> bool {
+        self.monitor_until.is_some_and(|t| t > Instant::now())
+    }
+
+    /// The level meter: opens the microphone the next recording would use,
+    /// or lets it go unless instant start or a recording still needs it.
+    fn set_monitor(&mut self, on: bool) {
+        if on {
+            self.monitor_until = Some(Instant::now() + MONITOR_FOR);
+            self.close_at = None;
+            self.reopen_failing = false;
+            self.keep_alive();
+        } else {
+            self.monitor_until = None;
+            if !self.keep_open && !self.capturing() {
+                self.close();
+            }
+        }
     }
 
     fn dead(&self) -> bool {
@@ -507,11 +543,11 @@ impl Worker {
             Some(l) => {
                 let mut b = l.shared.buffers.lock().unwrap();
                 b.capturing = false;
-                Recording { samples: std::mem::take(&mut b.samples), rate: l.rate }
+                Recording { samples: std::mem::take(&mut b.samples), rate: l.rate, device: l.device.clone() }
             }
-            None => Recording { samples: Vec::new(), rate: 16_000 },
+            None => Recording { samples: Vec::new(), rate: 16_000, device: String::new() },
         };
-        if !self.keep_open {
+        if !self.keep_open && !self.monitoring() {
             self.close_at = Some(Instant::now() + WARM_FOR);
         }
         rec
@@ -537,10 +573,13 @@ impl Worker {
     }
 
     fn tick(&mut self) {
+        if self.monitor_until.is_some() && !self.monitoring() {
+            self.set_monitor(false);
+        }
         let capturing = self.capturing();
         if self.close_at.is_some_and(|t| t <= Instant::now()) {
             // Warm period over.
-            if !self.keep_open && !capturing {
+            if !self.keep_open && !capturing && !self.monitoring() {
                 self.close();
             }
             self.close_at = None;
@@ -552,7 +591,7 @@ impl Worker {
                 self.level.store(0, Ordering::Relaxed);
                 self.check_health();
             }
-        } else if self.keep_open {
+        } else if self.keep_open || self.monitoring() {
             self.observe();
             self.keep_alive();
         } else {
