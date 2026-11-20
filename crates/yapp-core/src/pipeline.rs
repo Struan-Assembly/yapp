@@ -28,6 +28,8 @@ pub struct Timings {
     pub audio: Duration,
     /// Length left after trimming silence.
     pub speech: Duration,
+    /// Loudest 20 ms of the recording, in dBFS.
+    pub loudest_db: f32,
     pub resample: Duration,
     pub trim: Duration,
     /// Waiting for the engine lock, plus loading the model when it was not loaded.
@@ -57,8 +59,9 @@ impl fmt::Display for Timings {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "audio {:.2}s, speech {:.2}s, resample {}, trim {}, engine {}, preprocess {}, encode {}, decode {}, cleanup {}, vocab {}",
+            "audio {:.2}s, loudest {:.0}dB, speech {:.2}s, resample {}, trim {}, engine {}, preprocess {}, encode {}, decode {}, cleanup {}, vocab {}",
             self.audio.as_secs_f32(),
+            self.loudest_db,
             self.speech.as_secs_f32(),
             ms(self.resample),
             ms(self.trim),
@@ -91,6 +94,7 @@ pub fn run<E: DerefMut<Target = Engine>>(
     let clock = Instant::now();
     let audio16 = audio::resample(samples, rate, SAMPLE_RATE);
     t.resample = clock.elapsed();
+    t.loudest_db = audio::loudest_db(&audio16, SAMPLE_RATE);
 
     let clock = Instant::now();
     let speech = audio::trim_silence(&audio16, SAMPLE_RATE, MIN_SPEECH_MS);

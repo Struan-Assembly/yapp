@@ -769,6 +769,14 @@ where
                 }
             },
             move |e| {
+                // A buffer overrun, a refused real-time priority or a reroute
+                // to the new default device leave the stream running; only
+                // the other errors end it.
+                use cpal::ErrorKind as K;
+                if matches!(e.kind(), K::Xrun | K::RealtimeDenied | K::DeviceChanged) {
+                    log::warn!("microphone stream glitch: {e}");
+                    return;
+                }
                 log::error!("microphone stream error: {e}");
                 on_error.failed.store(true, Ordering::Relaxed);
             },

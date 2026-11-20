@@ -116,6 +116,16 @@ pub fn rms(samples: &[f32]) -> f32 {
     (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
 }
 
+/// Quietest frame level (RMS) that can count as speech, about -54 dBFS.
+const MIN_SPEECH_RMS: f32 = 0.002;
+
+/// Level of the loudest 20 ms frame, in dBFS, for logs.
+pub fn loudest_db(samples: &[f32], rate: u32) -> f32 {
+    let frame = ((rate as usize * 20) / 1000).max(1);
+    let peak = samples.chunks(frame).map(rms).fold(0.0f32, f32::max);
+    20.0 * peak.max(1e-6).log10()
+}
+
 /// Cuts leading and trailing silence, keeping a little padding around speech.
 /// Returns `None` when there is less than `min_speech_ms` of speech.
 pub fn trim_silence(samples: &[f32], rate: u32, min_speech_ms: u32) -> Option<Vec<f32>> {
@@ -131,7 +141,9 @@ pub fn trim_silence(samples: &[f32], rate: u32, min_speech_ms: u32) -> Option<Ve
     let mut sorted = levels.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let floor = sorted[sorted.len() / 10];
-    let speech = (floor * 3.0).max(0.006);
+    // The absolute minimum is -54 dBFS: a USB microphone at a low input level
+    // put whole spoken sentences under the old -44 dBFS bar.
+    let speech = (floor * 3.0).max(MIN_SPEECH_RMS);
     let speech_frames = levels.iter().filter(|&&l| l > speech).count();
     if (speech_frames * 20) < min_speech_ms as usize {
         return None;
@@ -199,6 +211,17 @@ mod tests {
         assert!(secs > 1.0 && secs < 1.6, "kept {secs}s");
 
         assert!(trim_silence(&vec![0.0005f32; rate as usize * 2], rate, 200).is_none());
+    }
+
+    #[test]
+    fn trim_keeps_speech_from_a_quiet_microphone() {
+        // Speech around -46 dBFS over a -66 dBFS floor, as a low input gain gives.
+        let rate = 16_000;
+        let floor = vec![0.0005f32; rate as usize];
+        let speech = tone(220.0, rate, 2.0, 0.007);
+        let audio = [floor.clone(), speech, floor].concat();
+        let secs = trim_silence(&audio, rate, 200).unwrap().len() as f32 / rate as f32;
+        assert!(secs >= 2.0, "kept {secs}s");
     }
 
     #[test]

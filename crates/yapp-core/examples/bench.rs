@@ -58,6 +58,7 @@ fn main() -> anyhow::Result<()> {
     let m = Timings {
         audio: median(|t| t.audio),
         speech: median(|t| t.speech),
+        loudest_db: warm[0].loudest_db,
         resample: median(|t| t.resample),
         trim: median(|t| t.trim),
         engine: median(|t| t.engine),
