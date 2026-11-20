@@ -12,7 +12,8 @@ import {
   type Settings,
   type VocabRule,
 } from "./api";
-import { AppTile, Wordmark } from "./Brand";
+import { getVersion } from "@tauri-apps/api/app";
+import { Wordmark } from "./Brand";
 import { isModifier, keyGlyph, keyLabel, sortKeys } from "./keys";
 
 function formatMB(bytes: number): string {
@@ -81,6 +82,7 @@ export function App() {
   const [mac, setMac] = useState(true);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [page, setPage] = useState<Page>("home");
+  const [version, setVersion] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const focusAfterNav = useRef<string | null>(null);
 
@@ -91,6 +93,7 @@ export function App() {
     api.listMicrophones().then(setMics);
     api.platform().then((p) => setMac(p === "macos"));
     api.getHistory().then(setHistory);
+    getVersion().then(setVersion, () => {});
     const unState = onState((s) => {
       setPhase(s.phase);
       if (s.error) setError(s.error);
@@ -151,35 +154,42 @@ export function App() {
     <>
       <div className="titlebar" data-tauri-drag-region />
       <nav className="rail" aria-label="Pages" data-tauri-drag-region>
-        <span className="rail-tile">
-          <AppTile size={26} />
+        <span className="rail-mark" data-tauri-drag-region>
+          <Wordmark height={20} />
         </span>
-        {PAGES.map((p) => (
-          <button
-            key={p.id}
-            className="rail-item"
-            aria-current={page === p.id ? "page" : undefined}
-            onClick={() => setPage(p.id)}
-          >
-            {p.icon}
-            <span>{p.label}</span>
-          </button>
-        ))}
+        <div className="rail-items">
+          {PAGES.map((p) => (
+            <button
+              key={p.id}
+              className="rail-item"
+              title={p.label}
+              aria-current={page === p.id ? "page" : undefined}
+              onClick={() => setPage(p.id)}
+            >
+              {p.icon}
+              <span className="rail-label">{p.label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="rail-foot" data-tauri-drag-region>
+          <svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true">
+            <rect x="1" y="5" width="9" height="6.2" rx="1.6" fill="currentColor" />
+            <path d="M3 5V3.6a2.5 2.5 0 0 1 5 0V5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          </svg>
+          <span className="rail-label">
+            On this computer
+            {version && <span className="version">Version {version}</span>}
+          </span>
+        </div>
       </nav>
       <div className="panel">
         <div className="scroll" ref={scroller}>
           <main className="page">
-            {page === "home" ? (
-              <header className="masthead" data-tauri-drag-region>
-                <span className="wordmark">
-                  <Wordmark height={19} />
-                </span>
-              </header>
-            ) : (
+            {page !== "home" && (
               <header className="page-head" data-tauri-drag-region>
                 <h1>{page === "vocabulary" ? "Vocabulary" : "Settings"}</h1>
                 {page === "vocabulary" && (
-                  <p>Fix words Yapp keeps getting wrong. Each one is replaced every time you dictate.</p>
+                  <p>Names and words Yapp keeps getting wrong. Each one is fixed every time you dictate.</p>
                 )}
               </header>
             )}
@@ -714,86 +724,125 @@ function ToggleRow(props: {
  * saved when a field loses focus, so each keystroke doesn't write settings. */
 function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) => void }) {
   const [rules, setRules] = useState(props.rules);
-  const list = useRef<HTMLDivElement>(null);
-  const focusRow = useRef<number | null>(null);
+  const [draft, setDraft] = useState<VocabRule>({ heard: "", written: "" });
+  const heardField = useRef<HTMLInputElement>(null);
 
   useEffect(() => setRules(props.rules), [props.rules]);
 
-  useEffect(() => {
-    if (focusRow.current === null) return;
-    list.current?.querySelectorAll<HTMLInputElement>('input[aria-label="Heard as"]')[focusRow.current]?.focus();
-    focusRow.current = null;
-  }, [rules.length]);
-
   const commit = (next: VocabRule[]) => {
-    setRules(next);
-    if (JSON.stringify(next) !== JSON.stringify(props.rules)) props.onChange(next);
+    const kept = next.filter((r) => r.heard.trim() || r.written.trim());
+    setRules(kept);
+    if (JSON.stringify(kept) !== JSON.stringify(props.rules)) props.onChange(kept);
   };
   const edit = (i: number, patch: Partial<VocabRule>) =>
     setRules(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const ready = draft.heard.trim() !== "" && draft.written.trim() !== "";
   const add = () => {
-    focusRow.current = rules.length;
-    commit([...rules, { heard: "", written: "" }]);
+    if (!ready) return;
+    commit([{ heard: draft.heard.trim(), written: draft.written.trim() }, ...rules]);
+    setDraft({ heard: "", written: "" });
+    heardField.current?.focus();
+  };
+  const onEnter = (e: ReactKeyboardEvent) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      add();
+    }
   };
 
   return (
-    <section className="group">
-      <div className="card" ref={list}>
-        {rules.map((r, i) => (
-          <div className="row vocab" key={i}>
-            <input
-              className="field"
-              aria-label="Heard as"
-              placeholder="Heard as"
-              spellCheck={false}
-              value={r.heard}
-              onChange={(e) => edit(i, { heard: e.target.value })}
-              onBlur={() => commit(rules)}
-            />
-            <svg className="arrow" width="14" height="10" viewBox="0 0 14 10" aria-hidden="true">
-              <path
-                d="M1 5h11M8.5 1.5L12 5 8.5 8.5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <input
-              className="field"
-              aria-label="Write as"
-              placeholder="Write as"
-              spellCheck={false}
-              value={r.written}
-              onChange={(e) => edit(i, { written: e.target.value })}
-              onBlur={() => commit(rules)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  add();
-                }
-              }}
-            />
-            <button className="remove" aria-label="Remove" onClick={() => commit(rules.filter((_, j) => j !== i))}>
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </button>
-          </div>
-        ))}
-        <div className="row">
-          <div className="text">
-            {rules.length === 0 && (
-              <div className="hint">No words yet. Type what Yapp hears and what it should write instead.</div>
-            )}
-          </div>
-          <button className="btn" onClick={add}>
-            Add word
-          </button>
+    <>
+      <section className="composer" aria-label="Add a word">
+        <label className="composer-field">
+          <span>Yapp hears</span>
+          <input
+            ref={heardField}
+            className="field"
+            placeholder="jason"
+            spellCheck={false}
+            value={draft.heard}
+            onChange={(e) => setDraft({ ...draft, heard: e.target.value })}
+            onKeyDown={onEnter}
+          />
+        </label>
+        <Arrow />
+        <label className="composer-field">
+          <span>Write it as</span>
+          <input
+            className="field"
+            placeholder="Jayson"
+            spellCheck={false}
+            value={draft.written}
+            onChange={(e) => setDraft({ ...draft, written: e.target.value })}
+            onKeyDown={onEnter}
+          />
+        </label>
+        <button className="btn primary" disabled={!ready} onClick={add}>
+          Add
+        </button>
+      </section>
+
+      <section className="group">
+        <div className="group-head">
+          <h2>{rules.length === 1 ? "1 word" : `${rules.length} words`}</h2>
         </div>
-      </div>
-    </section>
+        {rules.length === 0 ? (
+          <div className="card empty">
+            <p>No words yet. Add a name or term above and Yapp will spell it your way from now on.</p>
+          </div>
+        ) : (
+          <ul className="card vocab-list">
+            {rules.map((r, i) => (
+              <li className="vocab" key={i}>
+                <input
+                  className="quiet heard"
+                  aria-label="Yapp hears"
+                  spellCheck={false}
+                  value={r.heard}
+                  onChange={(e) => edit(i, { heard: e.target.value })}
+                  onBlur={() => commit(rules)}
+                />
+                <Arrow />
+                <input
+                  className="quiet written"
+                  aria-label="Write it as"
+                  spellCheck={false}
+                  value={r.written}
+                  onChange={(e) => edit(i, { written: e.target.value })}
+                  onBlur={() => commit(rules)}
+                />
+                <button
+                  className="remove"
+                  aria-label={`Remove ${r.written || r.heard}`}
+                  title="Remove"
+                  onClick={() => commit(rules.filter((_, j) => j !== i))}
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                    <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {rules.length > 0 && <p className="list-note">Click a word to change it.</p>}
+      </section>
+    </>
+  );
+}
+
+function Arrow() {
+  return (
+    <svg className="arrow" width="14" height="10" viewBox="0 0 14 10" aria-hidden="true">
+      <path
+        d="M1 5h11M8.5 1.5L12 5 8.5 8.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 
@@ -844,15 +893,12 @@ function History(props: {
   }
 
   return (
-    <section className="group recent">
-      <div className="group-head">
-        <h2>Recent</h2>
-        {props.keep && props.entries.length > 0 && (
-          <button className="link" onClick={() => api.clearHistory()}>
-            Clear
-          </button>
-        )}
-      </div>
+    <section className="group recent" aria-label="Recent dictations">
+      {(!props.keep || props.entries.length === 0) && (
+        <div className="group-head">
+          <h2>Recent</h2>
+        </div>
+      )}
       {!props.keep ? (
         <div className="card empty">
           <p>History is off, so your dictations aren't kept.</p>
@@ -865,9 +911,16 @@ function History(props: {
           <p>Nothing yet. What you dictate shows up here.</p>
         </div>
       ) : (
-        days.map((d) => (
+        days.map((d, i) => (
           <div className="day" key={d.label}>
-            <h3>{d.label}</h3>
+            <div className="group-head">
+              <h2>{d.label}</h2>
+              {i === 0 && (
+                <button className="link" onClick={() => api.clearHistory()}>
+                  Clear history
+                </button>
+              )}
+            </div>
             <ul className="card history-list">
               {d.entries.map((e) => (
                 <li className="history" key={e.at}>

@@ -52,7 +52,7 @@
   --radius-stage: 16px;
   --radius-panel: 12px;
   --titlebar: 32px;
-  --rail: 76px;
+  --rail: 176px;
   --gap: 8px;
 
   /* System font for controls: SF on macOS, Segoe UI Variable on Windows.
@@ -205,44 +205,54 @@ select {
   z-index: 10;
 }
 
-/* Icon rail: the window's own colour, like the title bar. */
+/* Sidebar: the window's own colour, like the title bar. The current page's
+   row takes the panel's colour, so it reads as the way into the panel. */
 .rail {
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--rail);
-  padding-top: calc(var(--titlebar) + 10px);
+  padding: calc(var(--titlebar) + 12px) 10px 14px;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 4px;
 }
 
-.rail-tile {
+.rail-mark {
   display: flex;
-  margin-bottom: 12px;
-  pointer-events: none;
+  padding: 0 10px 22px;
+  color: var(--ink);
+}
+
+.rail-mark svg {
+  display: block;
+}
+
+.rail-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .rail-item {
-  width: 62px;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 7px 0 6px;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
-  color: var(--muted);
-  font-size: 10.5px;
+  color: var(--ink-2);
   font-weight: var(--fw-title);
-  letter-spacing: 0.01em;
+  text-align: left;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
 .rail-item svg {
   display: block;
+  flex: none;
+  width: 18px;
+  height: 18px;
 }
 
 .rail-item:hover {
@@ -251,16 +261,60 @@ select {
 }
 
 .rail-item[aria-current="page"] {
-  background: var(--well-hover);
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--panel-edge), 0 1px 2px rgba(10, 43, 50, 0.06);
+  color: var(--ink);
+  font-weight: var(--fw-strong);
+}
+
+.rail-item[aria-current="page"] svg {
   color: var(--teal-ink);
 }
 
-:root[data-platform="windows"] .rail {
-  padding-top: 14px;
+.rail-foot {
+  margin-top: auto;
+  padding: 0 10px;
+  display: flex;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--fs-tiny);
+  line-height: 1.45;
 }
 
-:root[data-platform="windows"] .rail-item {
-  font-size: 11px;
+.rail-foot svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.rail-foot .version {
+  display: block;
+  color: var(--faint);
+}
+
+:root[data-platform="windows"] .rail {
+  padding-top: 18px;
+}
+
+:root[data-platform="windows"] .rail-foot {
+  font-size: var(--fs-small);
+}
+
+/* A narrow window keeps the icons only. */
+@media (max-width: 640px) {
+  :root {
+    --rail: 60px;
+  }
+  .rail-mark,
+  .rail-label {
+    display: none;
+  }
+  .rail-item {
+    justify-content: center;
+    padding: 0;
+  }
+  .rail-foot {
+    justify-content: center;
+  }
 }
 
 /* The inset content panel, scrolling on its own. */
@@ -309,29 +363,13 @@ select {
   gap: 26px;
 }
 
-.masthead {
-  display: flex;
-  align-items: center;
-  color: var(--ink);
-  margin-bottom: -10px;
-}
-
-.masthead svg {
-  flex: none;
-  display: block;
-}
-
-.masthead .wordmark {
-  display: flex;
-}
-
 .page-head {
   margin-bottom: -8px;
 }
 
 .page-head h1 {
   font-family: var(--font-brand);
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 650;
   letter-spacing: -0.015em;
   line-height: 1.2;
@@ -578,11 +616,13 @@ select {
 /* Sections and cards */
 
 .group h2 {
-  font-size: var(--fs-small);
-  font-weight: var(--fw-strong);
-  letter-spacing: 0.01em;
-  color: var(--muted);
-  margin: 0 0 7px 13px;
+  font-family: var(--font-brand);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: var(--ink);
+  margin: 0 4px 8px;
 }
 
 .card {
@@ -707,57 +747,158 @@ select {
   transition: width 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* Vocabulary rules */
+/* Vocabulary: a box to add a word, then the words as quiet rows that turn
+   into fields on hover and focus. */
 
-.row.vocab {
+.composer {
+  display: flex;
+  align-items: flex-end;
   gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--surface-edge), var(--surface-shadow);
+}
+
+.composer-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-small);
+  font-weight: var(--fw-strong);
+  color: var(--muted);
+}
+
+.composer .arrow {
+  flex: none;
+  margin-bottom: 10px;
+  color: var(--faint);
+}
+
+.composer .btn {
+  min-height: 30px;
 }
 
 .field {
-  flex: 1;
-  min-width: 0;
+  width: 100%;
   border: 0;
-  background: var(--surface-raised);
-  box-shadow: var(--control-shadow);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--surface-edge);
   border-radius: var(--radius-sm);
-  padding: 4px 9px;
-  min-height: 26px;
+  padding: 0 10px;
+  height: 30px;
   font: inherit;
+  font-size: var(--fs-body);
+  font-weight: 400;
   color: var(--ink);
   user-select: text;
   cursor: text;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+
+.field:focus {
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--teal-ink);
+}
+
+.field:focus-visible {
+  outline: none;
 }
 
 .field::placeholder {
   color: var(--faint);
 }
 
-.field:focus-visible {
-  outline-offset: 1px;
+.vocab-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+}
+
+.vocab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr) 26px;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: var(--radius-sm);
+  transition: background 0.12s;
+}
+
+.vocab:hover,
+.vocab:focus-within {
+  background: var(--well);
+}
+
+.quiet {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 5px;
+  padding: 0 6px;
+  height: 30px;
+  font: inherit;
+  color: var(--ink);
+  user-select: text;
+  cursor: text;
+  transition: background 0.12s, box-shadow 0.12s;
+}
+
+.quiet.heard {
+  color: var(--muted);
+}
+
+.quiet.written {
+  font-weight: var(--fw-strong);
+}
+
+.quiet:hover {
+  background: var(--surface-raised);
+}
+
+.quiet:focus {
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--teal-ink);
+}
+
+.quiet:focus-visible {
+  outline: none;
 }
 
 .vocab .arrow {
-  flex: none;
   color: var(--faint);
 }
 
 .remove {
-  flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border: 0;
   border-radius: 50%;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.15s, color 0.15s;
+}
+
+.vocab:hover .remove,
+.vocab:focus-within .remove {
+  opacity: 1;
 }
 
 .remove:hover {
   background: var(--well-hover);
   color: var(--ink);
+}
+
+.list-note {
+  margin: 10px 4px 0;
+  color: var(--faint);
+  font-size: var(--fs-small);
 }
 
 /* Recent dictations on Home: time, text, and a copy action on hover. */
@@ -766,7 +907,7 @@ select {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin: 0 4px 7px 13px;
+  margin: 0 4px 8px;
 }
 
 .group-head h2 {
@@ -807,41 +948,22 @@ select {
 }
 
 .day + .day {
-  margin-top: 16px;
-}
-
-.day h3 {
-  margin: 0 0 6px 13px;
-  font-size: var(--fs-tiny);
-  font-weight: var(--fw-strong);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--faint);
+  margin-top: 20px;
 }
 
 .history-list {
   list-style: none;
   margin: 0;
-  padding: 0;
-  overflow: hidden;
+  padding: 4px;
 }
 
 .history {
   display: flex;
   align-items: flex-start;
   gap: 14px;
-  padding: 11px 10px 11px 14px;
-  position: relative;
+  padding: 10px;
+  border-radius: var(--radius-sm);
   transition: background 0.12s;
-}
-
-.history + .history::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 14px;
-  right: 13px;
-  border-top: 1px solid var(--line);
 }
 
 .history:hover {
@@ -850,7 +972,7 @@ select {
 
 .history time {
   flex: none;
-  width: 64px;
+  width: 56px;
   color: var(--faint);
   font-size: var(--fs-small);
   font-variant-numeric: tabular-nums;
@@ -937,6 +1059,19 @@ select {
 @media (prefers-color-scheme: dark) {
   .btn:hover {
     filter: brightness(1.15);
+  }
+}
+
+.btn.primary {
+  background: var(--teal);
+  color: var(--cream);
+  font-weight: var(--fw-strong);
+  box-shadow: 0 1px 2px rgba(10, 43, 50, 0.2);
+}
+
+@media (prefers-color-scheme: dark) {
+  .btn.primary {
+    background: #2a8592;
   }
 }
 
