@@ -39,6 +39,8 @@ pub struct Settings {
     pub start_sound: bool,
     /// Replacements applied to every transcript before it is delivered.
     pub vocabulary: Vec<VocabRule>,
+    /// Keep recent dictations in memory so they can be copied again.
+    pub keep_history: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -66,6 +68,7 @@ impl Default for Settings {
             instant_start: false,
             start_sound: false,
             vocabulary: Vec::new(),
+            keep_history: true,
         }
     }
 }

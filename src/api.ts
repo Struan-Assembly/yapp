@@ -16,6 +16,13 @@ export interface Settings {
   instantStart: boolean;
   startSound: boolean;
   vocabulary: VocabRule[];
+  keepHistory: boolean;
+}
+
+/** A recent dictation, kept in memory only. `at` is unix milliseconds. */
+export interface HistoryEntry {
+  text: string;
+  at: number;
 }
 
 /** Every transcript has `heard` replaced by `written` before it is delivered. */
@@ -55,6 +62,9 @@ export const api = {
   requestAccessibility: () => invoke<void>("request_accessibility"),
   setShortcutCapture: (active: boolean) => invoke<void>("set_shortcut_capture", { active }),
   platform: () => invoke<string>("platform"),
+  getHistory: () => invoke<HistoryEntry[]>("get_history"),
+  copyHistoryItem: (index: number) => invoke<void>("copy_history_item", { index }),
+  clearHistory: () => invoke<void>("clear_history"),
   windowMaterial: () => invoke<"vibrancy" | "mica" | "none">("window_material"),
 };
 
@@ -64,6 +74,10 @@ export function onState(cb: (p: StatePayload) => void): Promise<UnlistenFn> {
 
 export function onModel(cb: (m: ModelStatus) => void): Promise<UnlistenFn> {
   return listen<ModelStatus>("yapp://model", (e) => cb(e.payload));
+}
+
+export function onHistory(cb: (entries: HistoryEntry[]) => void): Promise<UnlistenFn> {
+  return listen<HistoryEntry[]>("yapp://history", (e) => cb(e.payload));
 }
 
 export function onLevel(cb: (level: number) => void): Promise<UnlistenFn> {

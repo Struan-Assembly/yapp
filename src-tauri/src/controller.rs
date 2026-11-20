@@ -3,12 +3,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use yapp_core::{audio, vocab, Engine, SAMPLE_RATE};
 
+use crate::history::{Entry, History};
 use crate::hotkey::{Hotkey, HotkeyEvent};
 use crate::recorder::Recorder;
 use crate::settings::{self, Mode, Settings};
@@ -63,6 +65,7 @@ pub struct Controller {
     engine: Mutex<Option<Engine>>,
     model: Mutex<ModelStatus>,
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
+    history: Mutex<History>,
     pub hotkey: OnceLock<Hotkey>,
     pub tray: OnceLock<Tray>,
     events: OnceLock<Sender<Event>>,
@@ -88,6 +91,7 @@ impl Controller {
                 error: None,
             }),
             cancel_download: Mutex::new(None),
+            history: Mutex::new(History::default()),
             hotkey: OnceLock::new(),
             tray: OnceLock::new(),
             events: OnceLock::new(),
@@ -132,7 +136,11 @@ impl Controller {
         if let Some(h) = self.hotkey.get() {
             h.set_shortcut(new.shortcut.clone());
         }
+        let keep_history = new.keep_history;
         *self.settings.lock().unwrap() = new;
+        if !keep_history {
+            self.clear_history();
+        }
         self.apply_mic_mode();
         self.emit_state(None);
         Ok(())
@@ -214,6 +222,7 @@ impl Controller {
                         (s.output, s.vocabulary.iter().map(Into::into).collect::<Vec<_>>())
                     };
                     let text = vocab::apply(&text, &rules);
+                    this.remember(&text);
                     let output = if permissions::accessibility_granted() {
                         output
                     } else {
@@ -309,6 +318,71 @@ impl Controller {
             show_overlay: self.settings.lock().unwrap().show_overlay,
         };
         let _ = self.app.emit("yapp://state", payload);
+    }
+
+    /// Recent dictations, newest first.
+    pub fn history(&self) -> Vec<Entry> {
+        self.history.lock().unwrap().entries()
+    }
+
+    /// Adds a delivered transcript to the history, when history is on.
+    fn remember(&self, text: &str) {
+        if !self.settings.lock().unwrap().keep_history {
+            return;
+        }
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        if self.history.lock().unwrap().push(text, at) {
+            self.history_changed();
+        }
+    }
+
+    pub fn clear_history(&self) {
+        let had = {
+            let mut h = self.history.lock().unwrap();
+            let had = h.get(0).is_some();
+            h.clear();
+            had
+        };
+        if had {
+            self.history_changed();
+        }
+    }
+
+    /// Copies one entry's full text to the clipboard. Copy only, no paste.
+    pub fn copy_history_item(&self, index: usize) -> anyhow::Result<()> {
+        let text = self
+            .history
+            .lock()
+            .unwrap()
+            .get(index)
+            .map(|e| e.text.clone())
+            .ok_or_else(|| anyhow::anyhow!("That dictation is no longer in the history."))?;
+        self.app.clipboard().write_text(text)?;
+        Ok(())
+    }
+
+    fn history_changed(&self) {
+        let entries = self.history();
+        if let Some(t) = self.tray.get() {
+            t.set_history(&entries);
+        }
+        let _ = self.app.emit("yapp://history", entries);
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn seed_history(&self) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        let samples = [
+            ("Can we move the design review to Thursday afternoon? I still need to finish the onboarding mockups and get feedback from the team before we present.", 3 * 3_600_000),
+            ("Remember to renew the domain before the end of the month.", 26 * 60_000),
+            ("Thanks for the quick turnaround on this, it looks great.", 2 * 60_000),
+        ];
+        let mut h = self.history.lock().unwrap();
+        for (text, ago) in samples {
+            h.push(text, now - ago);
+        }
+        drop(h);
+        self.history_changed();
     }
 
     pub fn model_status(&self) -> ModelStatus {

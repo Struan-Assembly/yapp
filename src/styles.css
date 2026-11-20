@@ -647,6 +647,26 @@ select {
   color: var(--ink);
 }
 
+/* History */
+
+.row.history {
+  align-items: flex-start;
+}
+
+.row.history .btn {
+  margin-top: 1px;
+}
+
+.entry {
+  color: var(--ink);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
 /* Buttons */
 
 .btn {

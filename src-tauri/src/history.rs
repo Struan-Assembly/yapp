@@ -1,0 +1,101 @@
+//! Recent dictations of this session, kept in memory only so they can be
+//! copied again. Never written to disk or logs; gone when Yapp quits.
+
+use std::collections::VecDeque;
+
+use serde::Serialize;
+
+/// How many dictations are kept.
+pub const CAP: usize = 20;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Entry {
+    pub text: String,
+    /// When it was delivered, in unix milliseconds.
+    pub at: u64,
+}
+
+#[derive(Default)]
+pub struct History {
+    entries: VecDeque<Entry>,
+}
+
+impl History {
+    /// Adds a dictation at the front, dropping the oldest past the cap.
+    /// Returns false when the text is blank and nothing was added.
+    pub fn push(&mut self, text: &str, at: u64) -> bool {
+        if text.trim().is_empty() {
+            return false;
+        }
+        self.entries.push_front(Entry { text: text.to_string(), at });
+        self.entries.truncate(CAP);
+        true
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Newest first.
+    pub fn entries(&self) -> Vec<Entry> {
+        self.entries.iter().cloned().collect()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Entry> {
+        self.entries.get(index)
+    }
+}
+
+/// A one-line menu label: whitespace collapsed, cut to about 40 characters.
+pub fn label(text: &str) -> String {
+    const MAX: usize = 40;
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX {
+        return line;
+    }
+    let cut: String = line.chars().take(MAX).collect();
+    format!("{}…", cut.trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_only_the_newest_twenty() {
+        let mut h = History::default();
+        for i in 0..25 {
+            h.push(&format!("dictation {i}"), i);
+        }
+        let entries = h.entries();
+        assert_eq!(entries.len(), CAP);
+        assert_eq!(entries.last().unwrap().text, "dictation 5");
+    }
+
+    #[test]
+    fn newest_comes_first() {
+        let mut h = History::default();
+        h.push("first", 1);
+        h.push("second", 2);
+        assert_eq!(h.entries()[0], Entry { text: "second".into(), at: 2 });
+        assert_eq!(h.entries()[1].text, "first");
+    }
+
+    #[test]
+    fn skips_blank_text() {
+        let mut h = History::default();
+        assert!(!h.push("", 1));
+        assert!(!h.push("  \n", 2));
+        assert!(h.entries().is_empty());
+    }
+
+    #[test]
+    fn clear_empties_the_list() {
+        let mut h = History::default();
+        h.push("one", 1);
+        h.push("two", 2);
+        h.clear();
+        assert!(h.entries().is_empty());
+        assert!(h.get(0).is_none());
+    }
+}

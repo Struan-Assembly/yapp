@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   api,
+  onHistory,
   onModel,
   onState,
   onWindowFocus,
+  type HistoryEntry,
   type ModelStatus,
   type Permissions,
   type Phase,
@@ -25,6 +27,7 @@ export function App() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [mac, setMac] = useState(true);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
 
   useEffect(() => {
     api.getSettings().then(setSettings);
@@ -32,11 +35,13 @@ export function App() {
     api.permissions().then(setPerms);
     api.listMicrophones().then(setMics);
     api.platform().then((p) => setMac(p === "macos"));
+    api.getHistory().then(setHistory);
     const unState = onState((s) => {
       setPhase(s.phase);
       if (s.error) setError(s.error);
     });
     const unModel = onModel(setModel);
+    const unHistory = onHistory(setHistory);
     // Permissions change in System Settings and microphones come and go,
     // so re-check whenever the window gains focus.
     const unFocus = onWindowFocus(() => {
@@ -46,6 +51,7 @@ export function App() {
     return () => {
       unState.then((f) => f());
       unModel.then((f) => f());
+      unHistory.then((f) => f());
       unFocus.then((f) => f());
     };
   }, []);
@@ -175,6 +181,13 @@ export function App() {
           </section>
 
           <Vocabulary rules={settings.vocabulary} onChange={(vocabulary) => save({ vocabulary })} />
+
+          <History
+            entries={history}
+            keep={settings.keepHistory}
+            onKeep={(keepHistory) => save({ keepHistory })}
+            onError={setError}
+          />
 
           <section className="group">
             <h2>General</h2>
@@ -653,6 +666,79 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
             Add word
           </button>
         </div>
+      </div>
+    </section>
+  );
+}
+
+function timeAgo(at: number, now: number): string {
+  const min = Math.floor((now - at) / 60_000);
+  if (min < 1) return "Just now";
+  if (min < 60) return `${min} min ago`;
+  const hr = Math.floor(min / 60);
+  return hr === 1 ? "1 hour ago" : `${hr} hours ago`;
+}
+
+/** Recent dictations of this session, to copy one again. */
+function History(props: {
+  entries: HistoryEntry[];
+  keep: boolean;
+  onKeep: (keep: boolean) => void;
+  onError: (e: string) => void;
+}) {
+  const [now, setNow] = useState(Date.now());
+  const [copied, setCopied] = useState<number | null>(null);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => setNow(Date.now()), [props.entries]);
+  useEffect(() => {
+    if (copied === null) return;
+    const t = setTimeout(() => setCopied(null), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+
+  const copy = (i: number) =>
+    api
+      .copyHistoryItem(i)
+      .then(() => setCopied(props.entries[i].at))
+      .catch((e) => props.onError(String(e)));
+
+  return (
+    <section className="group">
+      <h2>History</h2>
+      <div className="card">
+        <ToggleRow
+          id="history"
+          title="Keep history"
+          hint="Your last 20 dictations, to copy one again. Cleared when Yapp quits."
+          checked={props.keep}
+          onChange={props.onKeep}
+        />
+        {props.keep &&
+          props.entries.map((e, i) => (
+            <div className="row history" key={`${e.at}-${i}`}>
+              <div className="text">
+                <div className="entry">{e.text}</div>
+                <div className="hint">{timeAgo(e.at, now)}</div>
+              </div>
+              <button className="btn" aria-label="Copy" onClick={() => copy(i)}>
+                {copied === e.at ? "Copied" : "Copy"}
+              </button>
+            </div>
+          ))}
+        {props.keep && (
+          <div className="row">
+            <div className="text">
+              {props.entries.length === 0 && <div className="hint">Nothing yet. What you dictate shows up here.</div>}
+            </div>
+            <button className="btn" disabled={props.entries.length === 0} onClick={() => api.clearHistory()}>
+              Clear
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

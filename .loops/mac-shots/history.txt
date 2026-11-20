@@ -1,0 +1,16 @@
+# History card. Start the debug build with --seed-history for three sample
+# dictations. Copy puts the newest one on the clipboard; pasting it into a new
+# vocabulary field shows what was copied. Clear then shows the empty card.
+waitfor Get started
+waitfor History
+click Copy
+wait 200
+shot history-entries-copied
+click Add word
+key cmd+v
+wait 300
+shot history-pasted
+click Clear
+wait 500
+shot history-empty
+tree

@@ -1,4 +1,5 @@
 mod controller;
+mod history;
 mod hotkey;
 mod models;
 mod paste;
@@ -53,6 +54,21 @@ fn download_model(ctl: Ctl) {
 #[tauri::command]
 fn cancel_download(ctl: Ctl) {
     ctl.cancel_download();
+}
+
+#[tauri::command]
+fn get_history(ctl: Ctl) -> Vec<history::Entry> {
+    ctl.history()
+}
+
+#[tauri::command]
+fn copy_history_item(ctl: Ctl, index: usize) -> Result<(), String> {
+    ctl.copy_history_item(index).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn clear_history(ctl: Ctl) {
+    ctl.clear_history();
 }
 
 #[derive(Serialize)]
@@ -160,6 +176,12 @@ pub fn run() {
             }
 
             let _ = ctl.tray.set(tray::create(&handle)?);
+            // Debug builds can start with sample dictations, for pictures of
+            // the history without speaking. Release builds ignore the flag.
+            #[cfg(debug_assertions)]
+            if std::env::args().any(|a| a == "--seed-history") {
+                ctl.seed_history();
+            }
             let hk = {
                 let ctl = ctl.clone();
                 hotkey::Hotkey::start(Arc::new(move |e| ctl.on_hotkey(e)))
@@ -199,6 +221,9 @@ pub fn run() {
             set_shortcut_capture,
             platform,
             window_material,
+            get_history,
+            copy_history_item,
+            clear_history,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Yapp");
