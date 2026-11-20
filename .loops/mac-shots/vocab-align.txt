@@ -1,0 +1,16 @@
+# Vocabulary: one word added, the form filled again, to check the columns line up.
+waitfor Get started
+click Vocabulary
+waitfor Write it as
+click Yapp hears
+keys open ai
+key tab
+keys OpenAI
+key return
+wait 400
+click Yapp hears
+keys cooper netties
+key tab
+keys Kubernetes
+wait 400
+shot mac-vocab-align

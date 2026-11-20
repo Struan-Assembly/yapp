@@ -749,12 +749,18 @@ select {
   transition: width 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+/* The form and every row share one grid: heard, arrow, written, action. */
+:root {
+  --vocab-cols: minmax(0, 1fr) 14px minmax(0, 1fr) 56px;
+}
+
 /* Vocabulary: a box to add a word, then the words as quiet rows that turn
    into fields on hover and focus. */
 
 .composer {
-  display: flex;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: var(--vocab-cols);
+  align-items: end;
   gap: 10px;
   padding: 14px;
   border-radius: var(--radius);
@@ -763,7 +769,6 @@ select {
 }
 
 .composer-field {
-  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -774,12 +779,13 @@ select {
 }
 
 .composer .arrow {
-  flex: none;
+  justify-self: center;
   margin-bottom: 10px;
   color: var(--faint);
 }
 
 .composer .btn {
+  width: 100%;
   min-height: 30px;
 }
 
@@ -829,10 +835,10 @@ select {
 
 .vocab {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr) 26px;
+  grid-template-columns: var(--vocab-cols);
   align-items: center;
-  gap: 8px;
-  padding: 3px 4px;
+  gap: 10px;
+  padding: 3px 10px;
   border-radius: var(--radius-sm);
   transition: background 0.12s;
 }
@@ -847,7 +853,7 @@ select {
   border: 0;
   background: transparent;
   border-radius: 5px;
-  padding: 0 6px;
+  padding: 0 10px;
   height: 30px;
   font: inherit;
   color: var(--ink);
@@ -878,12 +884,14 @@ select {
 }
 
 .vocab .arrow {
+  justify-self: center;
   color: var(--faint);
 }
 
 .remove {
   display: grid;
   place-items: center;
+  justify-self: end;
   width: 26px;
   height: 26px;
   border: 0;
