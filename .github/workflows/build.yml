@@ -75,6 +75,9 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
+          # A cache saved on a tag is never seen by the next release, so
+          # saving it only cost minutes. cache.yml saves one on main.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: bun install --frozen-lockfile
       - run: cargo test -p yapp-core --lib
       - uses: tauri-apps/tauri-action@v0
