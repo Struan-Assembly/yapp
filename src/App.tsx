@@ -131,6 +131,9 @@ export function App() {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [page, setPage] = useState<Page>("home");
   const [version, setVersion] = useState("");
+  // Saved recordings on disk; the Test lab shows while any exist.
+  const [labCount, setLabCount] = useState(0);
+  const [askDelete, setAskDelete] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const focusAfterNav = useRef<string | null>(null);
 
@@ -143,6 +146,9 @@ export function App() {
     api.getHistory().then(setHistory);
     api.currentProblem().then(setProblem);
     getVersion().then(setVersion, () => {});
+    const countClips = () => api.labList().then((c) => setLabCount(c.length), () => {});
+    countClips();
+    const unLab = onLab(countClips);
     const unState = onState((s) => {
       setPhase(s.phase);
       if (s.error) setError(s.error);
@@ -155,12 +161,14 @@ export function App() {
     const unFocus = onWindowFocus(() => {
       api.permissions().then(setPerms);
       api.listMicrophones().then(setMics);
+      countClips();
     });
     return () => {
       unState.then((f) => f());
       unModel.then((f) => f());
       unProblem.then((f) => f());
       unHistory.then((f) => f());
+      unLab.then((f) => f());
       unFocus.then((f) => f());
     };
   }, []);
@@ -190,10 +198,11 @@ export function App() {
     [settings],
   );
 
-  // Turning off Save recordings hides the Test lab.
+  // The Test lab hides once Save recordings is off and nothing is saved.
+  const labShown = !!settings && (settings.saveRecordings || labCount > 0);
   useEffect(() => {
-    if (settings && !settings.saveRecordings && page === "lab") setPage("settings");
-  }, [settings, page]);
+    if (settings && !labShown && page === "lab") setPage("settings");
+  }, [settings, labShown, page]);
 
   if (!settings || !model || !perms) {
     return <div className="titlebar" data-tauri-drag-region />;
@@ -214,7 +223,7 @@ export function App() {
           <Wordmark height={20} />
         </span>
         <div className="rail-items">
-          {PAGES.filter((p) => p.id !== "lab" || settings.saveRecordings).map((p) => (
+          {PAGES.filter((p) => p.id !== "lab" || labShown).map((p) => (
             <button
               key={p.id}
               className="rail-item"
@@ -306,7 +315,7 @@ export function App() {
 
             {page === "styles" && <Styles settings={settings} save={save} />}
 
-            {page === "lab" && <TestLab onError={setError} />}
+            {page === "lab" && <TestLab onError={setError} onCount={setLabCount} />}
 
             {page === "settings" && (
               <>
@@ -436,11 +445,41 @@ export function App() {
                     <ToggleRow
                       id="recordings"
                       title="Save recordings"
-                      hint="Keeps every recording and what Yapp wrote in the Test lab, on this computer. Recordings hold everything you say, so turn this off when you're done."
+                      hint="Keeps every recording and what Yapp wrote in the Test lab, on this computer. Recordings hold everything you say. Turning this off stops saving and offers to delete what was saved."
                       checked={settings.saveRecordings}
-                      onChange={(saveRecordings) => save({ saveRecordings })}
+                      onChange={(saveRecordings) => {
+                        save({ saveRecordings });
+                        setAskDelete(!saveRecordings && labCount > 0);
+                      }}
                     />
-                    {settings.saveRecordings && (
+                    {askDelete && !settings.saveRecordings && labCount > 0 && (
+                      <div className="row" role="alert">
+                        <div className="text">
+                          <div className="title">
+                            {labCount === 1 ? "Delete the saved recording?" : `Delete the ${labCount} saved recordings?`}
+                          </div>
+                          <div className="hint">They stay on this computer until you delete them.</div>
+                        </div>
+                        <button className="btn" onClick={() => setAskDelete(false)}>
+                          Keep
+                        </button>
+                        <button
+                          className="btn primary"
+                          onClick={() =>
+                            api.labDeleteAll().then(
+                              () => {
+                                setLabCount(0);
+                                setAskDelete(false);
+                              },
+                              (e) => setError(String(e)),
+                            )
+                          }
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
+                    {labShown && (
                       <div className="row">
                         <div className="text">
                           <div className="title">Test lab</div>
@@ -1328,7 +1367,7 @@ function wer(errors: number, words: number): string {
 }
 
 /** Saved dictations: play each back, mark what was said, score them. */
-function TestLab(props: { onError: (e: string) => void }) {
+function TestLab(props: { onError: (e: string) => void; onCount: (n: number) => void }) {
   const [clips, setClips] = useState<LabClip[] | null>(null);
   const [runs, setRuns] = useState<Record<string, LabRerun> | null>(null);
   const [running, setRunning] = useState(false);
@@ -1339,6 +1378,11 @@ function TestLab(props: { onError: (e: string) => void }) {
     api.labList().then(setClips, (e) => props.onError(String(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (clips) props.onCount(clips.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clips]);
 
   useEffect(() => {
     load();
