@@ -1,6 +1,7 @@
 mod apps;
 mod clipboard;
 mod controller;
+mod file_job;
 mod history;
 mod hotkey;
 mod lab;
@@ -22,9 +23,11 @@ use tauri::{AppHandle, Manager, PhysicalPosition, RunEvent, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 
 use controller::{Controller, ModelStatus};
+use file_job::{FileJob, FileJobs};
 use settings::Settings;
 
 type Ctl<'a> = tauri::State<'a, Arc<Controller>>;
+type Files<'a> = tauri::State<'a, Arc<FileJobs>>;
 
 #[tauri::command]
 fn get_settings(ctl: Ctl) -> Settings {
@@ -157,6 +160,49 @@ fn clear_history(ctl: Ctl) {
     ctl.clear_history();
 }
 
+#[tauri::command]
+fn file_job(files: Files) -> FileJob {
+    files.current()
+}
+
+/// Starts transcribing a file dropped on the Transcribe page. Only the path
+/// crosses IPC; the file is read here.
+#[tauri::command]
+fn transcribe_file(ctl: Ctl, files: Files, path: std::path::PathBuf) -> Result<(), String> {
+    files.start(ctl.inner().clone(), path)
+}
+
+/// Opens a file dialog and starts transcribing the file picked. Async so the
+/// dialog does not block the main thread.
+#[tauri::command]
+async fn choose_file(ctl: Ctl<'_>, files: Files<'_>) -> Result<(), String> {
+    let (ctl, files) = (ctl.inner().clone(), files.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || files.choose(ctl)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cancel_file(files: Files) {
+    files.cancel();
+}
+
+#[tauri::command]
+fn clear_file(files: Files) {
+    files.clear();
+}
+
+#[tauri::command]
+fn copy_file_transcript(files: Files) -> Result<(), String> {
+    files.copy()
+}
+
+/// Asks where to save the transcript as Markdown and writes it. Returns the
+/// saved file's name, or null when the dialog was cancelled.
+#[tauri::command]
+async fn save_file_transcript(files: Files<'_>) -> Result<Option<String>, String> {
+    let files = files.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || files.save()).await.map_err(|e| e.to_string())?
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Permissions {
@@ -270,6 +316,7 @@ pub fn run() {
             Some(vec!["--background"]),
         ))
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -281,6 +328,8 @@ pub fn run() {
             system_events::start();
             let ctl = Controller::new(handle.clone());
             app.manage(ctl.clone());
+            let files = FileJobs::new(handle.clone());
+            app.manage(files.clone());
             ctl.start();
 
             // Settings calls commands that need the controller as soon as its
@@ -307,6 +356,20 @@ pub fn run() {
             #[cfg(debug_assertions)]
             if let Some(kind) = std::env::args().find_map(|a| a.strip_prefix("--force-problem=").map(str::to_string)) {
                 ctl.force_problem(&kind);
+            }
+            // Debug builds can transcribe a file at launch, once the model is
+            // installed, for pictures of a job without a file dialog or drop.
+            #[cfg(debug_assertions)]
+            if let Some(path) = std::env::args().find_map(|a| a.strip_prefix("--transcribe-file=").map(str::to_string)) {
+                let (ctl, files) = (ctl.clone(), files.clone());
+                std::thread::spawn(move || {
+                    while !ctl.model_status().installed {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                    if let Err(e) = files.start(ctl, path.into()) {
+                        log::warn!("--transcribe-file: {e}");
+                    }
+                });
             }
             let hk = {
                 let (ctl, health) = (ctl.clone(), ctl.clone());
@@ -372,6 +435,13 @@ pub fn run() {
             get_history,
             copy_history_item,
             clear_history,
+            file_job,
+            transcribe_file,
+            choose_file,
+            cancel_file,
+            clear_file,
+            copy_file_transcript,
+            save_file_transcript,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Yapp");

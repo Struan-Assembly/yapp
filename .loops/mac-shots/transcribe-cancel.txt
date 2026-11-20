@@ -1,0 +1,15 @@
+# Start with --transcribe-file=<a long speech file>: catch the job running,
+# then cancel it. Reading the file and loading the engine take a few seconds
+# in a debug build, so it waits for chunks to be under way.
+waitfor Transcribe
+click Transcribe
+waitfor Cancel
+wait 2000
+wait 2000
+wait 2000
+wait 2000
+shot mac-transcribe-running
+click Cancel
+waitfor Choose file
+wait 300
+shot mac-transcribe-cancelled

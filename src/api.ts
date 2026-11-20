@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export type Mode = "hold" | "toggle";
@@ -104,6 +105,20 @@ export interface Problem {
   setup: boolean;
 }
 
+/** A paragraph of a file's transcript; `at` is its start, as m:ss. */
+export interface FileParagraph {
+  at: string;
+  text: string;
+}
+
+/** The Transcribe page's job. The transcript is kept in memory only. */
+export type FileJob =
+  | { state: "idle" }
+  /** `totalSecs` is 0 while the file is still being read. */
+  | { state: "running"; name: string; doneSecs: number; totalSecs: number }
+  | { state: "done"; name: string; paragraphs: FileParagraph[]; markdown: string }
+  | { state: "error"; name: string; message: string };
+
 export interface Permissions {
   accessibility: boolean;
   needsAccessibility: boolean;
@@ -134,6 +149,14 @@ export const api = {
   labAudio: (id: string) => invoke<ArrayBuffer>("lab_audio", { id }),
   labOpenFolder: () => invoke<void>("lab_open_folder"),
   labRun: () => invoke<LabRerun[]>("lab_run"),
+  fileJob: () => invoke<FileJob>("file_job"),
+  transcribeFile: (path: string) => invoke<void>("transcribe_file", { path }),
+  chooseFile: () => invoke<void>("choose_file"),
+  cancelFile: () => invoke<void>("cancel_file"),
+  clearFile: () => invoke<void>("clear_file"),
+  copyFileTranscript: () => invoke<void>("copy_file_transcript"),
+  /** The saved file's name, or null when the dialog was cancelled. */
+  saveFileTranscript: () => invoke<string | null>("save_file_transcript"),
   windowMaterial: () => invoke<"vibrancy" | "mica" | "none">("window_material"),
 };
 
@@ -160,6 +183,22 @@ export function onLevel(cb: (level: number) => void): Promise<UnlistenFn> {
 /** Fires when a dictation is saved to the test lab. */
 export function onLab(cb: () => void): Promise<UnlistenFn> {
   return listen("yapp://lab", () => cb());
+}
+
+export function onFileJob(cb: (job: FileJob) => void): Promise<UnlistenFn> {
+  return listen<FileJob>("yapp://file", (e) => cb(e.payload));
+}
+
+/** Files dragged onto the window. Only their paths reach the page. */
+export type FileDrag = { type: "over" } | { type: "drop"; paths: string[] } | { type: "leave" };
+
+export function onFileDrag(cb: (d: FileDrag) => void): Promise<UnlistenFn> {
+  return getCurrentWebview().onDragDropEvent((e) => {
+    const p = e.payload;
+    if (p.type === "drop") cb({ type: "drop", paths: p.paths });
+    else if (p.type === "leave") cb({ type: "leave" });
+    else cb({ type: "over" });
+  });
 }
 
 /** Fires when this native window gains focus. */

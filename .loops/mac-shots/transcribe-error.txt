@@ -1,0 +1,6 @@
+# Start with --transcribe-file=<a file that is not audio>.
+waitfor Transcribe
+click Transcribe
+waitfor Try another file
+wait 300
+shot mac-transcribe-error

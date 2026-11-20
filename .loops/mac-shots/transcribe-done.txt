@@ -1,0 +1,12 @@
+# Start with --transcribe-file=<a short speech file> (debug builds): the job
+# runs at launch, so the page shows the finished transcript, then the empty
+# state after Transcribe another file.
+waitfor Transcribe
+click Transcribe
+waitfor Save as .md
+wait 500
+shot mac-transcribe-done
+click Transcribe another file
+waitfor Choose file
+wait 300
+shot mac-transcribe-empty

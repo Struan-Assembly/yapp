@@ -1,0 +1,15 @@
+# The Transcribe page on a fresh start: no model yet, then the empty state
+# once the model is downloaded from Home.
+waitfor Transcribe
+click Transcribe
+waitfor Download on Home
+wait 500
+shot win-transcribe-model-missing
+click Download on Home
+waitfor Download
+click Download
+waitfor Download progress
+click Transcribe
+waitfor Choose file
+wait 800
+shot win-transcribe-empty

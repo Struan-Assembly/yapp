@@ -1047,6 +1047,93 @@ select {
   color: var(--teal-ink);
 }
 
+/* Transcribe: a drop zone, then progress, then the transcript to copy or save. */
+
+.card.drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 36px 20px 30px;
+  box-shadow: inset 0 0 0 1px var(--surface-edge), var(--surface-shadow);
+  transition: background 0.12s, box-shadow 0.12s;
+}
+
+.card.drop svg {
+  color: var(--teal-ink);
+  margin-bottom: 6px;
+}
+
+.card.drop .btn {
+  margin-top: 12px;
+}
+
+.card.drop.over {
+  background: var(--teal-wash);
+  box-shadow: inset 0 0 0 1.5px var(--teal-ink);
+}
+
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card .progress {
+  background: var(--well);
+}
+
+.card .progress span {
+  background: var(--teal-ink);
+  box-shadow: none;
+}
+
+.group-head .actions {
+  display: flex;
+  gap: var(--gap);
+  flex: none;
+}
+
+.group-head h2.file-name {
+  min-width: 0;
+  margin-right: 12px;
+}
+
+.card.transcript {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px 14px;
+  user-select: text;
+  cursor: text;
+}
+
+.card.transcript p {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+  padding: 8px 0;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.card.transcript p + p {
+  border-top: 1px solid var(--line);
+}
+
+.card.transcript time {
+  flex: none;
+  width: 44px;
+  color: var(--faint);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5rem;
+}
+
+.card.transcript .none {
+  color: var(--muted);
+}
+
 /* Buttons */
 
 .btn {

@@ -1,0 +1,13 @@
+# Start with --transcribe-file=<a short speech file>: copy the finished
+# transcript, then save it through the save dialog with its default name.
+waitfor Transcribe
+click Transcribe
+waitfor Save as .md
+click Copy
+waitfor Copied
+click Save as .md
+wait 1500
+shot mac-save-dialog
+key return
+wait 1500
+shot mac-transcribe-saved

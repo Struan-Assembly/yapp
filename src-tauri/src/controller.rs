@@ -91,7 +91,7 @@ pub struct AppRow {
 }
 
 /// The engine lock, held while the engine is known to be loaded.
-struct LoadedEngine<'a>(MutexGuard<'a, Option<Engine>>);
+pub(crate) struct LoadedEngine<'a>(MutexGuard<'a, Option<Engine>>);
 
 impl std::ops::Deref for LoadedEngine<'_> {
     type Target = Engine;
@@ -575,7 +575,7 @@ impl Controller {
     }
 
     /// The engine, under its lock, loading it first if it is not loaded yet.
-    fn loaded_engine(&self) -> anyhow::Result<LoadedEngine<'_>> {
+    pub(crate) fn loaded_engine(&self) -> anyhow::Result<LoadedEngine<'_>> {
         let mut guard = self.engine.lock().unwrap();
         if guard.is_none() {
             *guard = Some(Engine::load(&models::model_dir(&data_dir(&self.app)))?);

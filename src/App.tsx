@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   api,
+  onFileDrag,
+  onFileJob,
   onHistory,
   onLab,
   onModel,
@@ -8,6 +10,7 @@ import {
   onState,
   onWindowFocus,
   type AppRow,
+  type FileJob,
   type HistoryEntry,
   type LabClip,
   type LabRerun,
@@ -27,12 +30,13 @@ function formatMB(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
-type Page = "home" | "vocabulary" | "styles" | "settings" | "lab";
+type Page = "home" | "vocabulary" | "styles" | "transcribe" | "settings" | "lab";
 
 const TITLES: Record<Page, string> = {
   home: "Home",
   vocabulary: "Vocabulary",
   styles: "Styles",
+  transcribe: "Transcribe",
   settings: "Settings",
   lab: "Test lab",
 };
@@ -40,6 +44,7 @@ const TITLES: Record<Page, string> = {
 const BLURBS: Partial<Record<Page, string>> = {
   vocabulary: "Names and words Yapp keeps getting wrong. Each one is fixed every time you dictate.",
   styles: "Yapp shapes what you say to fit the app you're typing into.",
+  transcribe: "Turn a recording into text, with a timestamp for each paragraph. It never leaves this computer.",
   lab: "Every dictation, kept with what Yapp wrote. Type what you really said to score it.",
 };
 
@@ -81,6 +86,20 @@ const PAGES: { id: Page; label: string; icon: JSX.Element }[] = [
     icon: (
       <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
         <path d="M4 5.5h12M4 10h8M4 14.5h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "transcribe",
+    label: "Transcribe",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+        <path
+          d="M3.5 8.5v3M6.75 6v8M10 3.5v13M13.25 6.5v7M16.5 8.5v3"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
       </svg>
     ),
   },
@@ -314,6 +333,10 @@ export function App() {
             )}
 
             {page === "styles" && <Styles settings={settings} save={save} />}
+
+            {page === "transcribe" && (
+              <Transcribe modelInstalled={model.installed} onGoHome={() => setPage("home")} onError={setError} />
+            )}
 
             {page === "lab" && <TestLab onError={setError} onCount={setLabCount} />}
 
@@ -1367,6 +1390,195 @@ function wer(errors: number, words: number): string {
 }
 
 /** Saved dictations: play each back, mark what was said, score them. */
+/** Seconds as m:ss, or h:mm:ss from an hour. */
+function duration(secs: number): string {
+  const t = Math.floor(secs);
+  const [h, m, s] = [Math.floor(t / 3600), Math.floor((t % 3600) / 60), t % 60];
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+/** Drop or pick a recording, watch it transcribe, then copy or save it. */
+function Transcribe(props: { modelInstalled: boolean; onGoHome: () => void; onError: (e: string) => void }) {
+  const [job, setJob] = useState<FileJob | null>(null);
+  const [over, setOver] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [done, setDone] = useState<"copied" | string | null>(null);
+  const jobRef = useRef<FileJob | null>(null);
+  jobRef.current = job;
+  const installed = useRef(props.modelInstalled);
+  installed.current = props.modelInstalled;
+
+  useEffect(() => {
+    api.fileJob().then(setJob);
+    const unJob = onFileJob((j) => {
+      setJob(j);
+      if (j.state !== "running") setNote(null);
+      if (j.state !== "done") setDone(null);
+    });
+    // The window's own drag and drop gives the file's path; its bytes never
+    // cross to the page.
+    const unDrag = onFileDrag((d) => {
+      if (!installed.current) return;
+      if (d.type !== "drop") return setOver(d.type === "over");
+      setOver(false);
+      const state = jobRef.current?.state;
+      if (state === "running") return setNote("One file at a time. Cancel this one to start another.");
+      if (state === "done") return setNote("Choose Transcribe another file first, so this transcript isn't lost.");
+      const path = d.paths[0];
+      if (!path) return;
+      setNote(d.paths.length > 1 ? "Only the first file is transcribed." : null);
+      api.transcribeFile(path).catch((e) => setNote(String(e)));
+    });
+    return () => {
+      unJob.then((f) => f());
+      unDrag.then((f) => f());
+    };
+  }, []);
+
+  if (!job) return null;
+
+  if (!props.modelInstalled && job.state !== "done") {
+    return (
+      <section className="group">
+        <div className="card empty">
+          <p>Transcribing needs the speech model. Download it on Home, then come back.</p>
+          <button className="link" onClick={props.onGoHome}>
+            Download on Home
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  const choose = () => {
+    setNote(null);
+    api.chooseFile().catch((e) => setNote(String(e)));
+  };
+  const another = () => {
+    setNote(null);
+    api.clearFile();
+  };
+
+  return (
+    <section className="group">
+      {job.state === "idle" && (
+        <div className={`card drop ${over ? "over" : ""}`}>
+          <svg width="28" height="28" viewBox="0 0 20 20" aria-hidden="true">
+            <path
+              d="M3.5 8.5v3M6.75 6v8M10 3.5v13M13.25 6.5v7M16.5 8.5v3"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+            />
+          </svg>
+          <div className="title">{over ? "Drop to transcribe" : "Drop an audio or video file here"}</div>
+          <div className="hint">m4a, mp3, wav or mp4. For a video, Yapp transcribes its sound.</div>
+          <button className="btn primary" onClick={choose}>
+            Choose file
+          </button>
+        </div>
+      )}
+
+      {job.state === "running" && (
+        <div className="card">
+          <div className="row">
+            <div className="text">
+              <div className="title file-name">{job.name}</div>
+              <div className="hint">
+                {job.totalSecs > 0 ? `${duration(job.doneSecs)} of ${duration(job.totalSecs)}` : "Reading the file…"}
+              </div>
+              <div
+                className="progress"
+                role="progressbar"
+                aria-label="Transcription progress"
+                aria-valuenow={job.totalSecs > 0 ? Math.round((job.doneSecs / job.totalSecs) * 100) : 0}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <span style={{ width: `${job.totalSecs > 0 ? (job.doneSecs / job.totalSecs) * 100 : 0}%` }} />
+              </div>
+            </div>
+            <button className="btn" onClick={() => api.cancelFile()}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {job.state === "done" && (
+        <>
+          <div className="group-head">
+            <h2 className="file-name">{job.name}</h2>
+            <div className="actions">
+              <button
+                className="btn"
+                onClick={() =>
+                  api
+                    .copyFileTranscript()
+                    .then(() => setDone("copied"))
+                    .catch((e) => props.onError(String(e)))
+                }
+              >
+                {done === "copied" ? "Copied" : "Copy"}
+              </button>
+              <button
+                className="btn primary"
+                onClick={() =>
+                  api
+                    .saveFileTranscript()
+                    .then((name) => name && setDone(name))
+                    .catch((e) => props.onError(String(e)))
+                }
+              >
+                Save as .md
+              </button>
+            </div>
+          </div>
+          <div className="card transcript" tabIndex={0} aria-label="Transcript">
+            {job.paragraphs.length === 0 ? (
+              <p className="none">No speech was found in this file.</p>
+            ) : (
+              job.paragraphs.map((p, i) => (
+                <p key={i}>
+                  <time>{p.at}</time>
+                  <span>{p.text}</span>
+                </p>
+              ))
+            )}
+          </div>
+          <div className="list-note">
+            {done && done !== "copied" && `Saved as ${done}. `}
+            <button className="link" onClick={another}>
+              Transcribe another file
+            </button>
+          </div>
+        </>
+      )}
+
+      {job.state === "error" && (
+        <div className="card">
+          <div className="row">
+            <div className="text">
+              <div className="title file-name">Couldn't transcribe {job.name}</div>
+              <div className="hint">{job.message}</div>
+            </div>
+            <button className="btn primary" onClick={another}>
+              Try another file
+            </button>
+          </div>
+        </div>
+      )}
+
+      {note && (
+        <p className="list-note" role="status">
+          {note}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function TestLab(props: { onError: (e: string) => void; onCount: (n: number) => void }) {
   const [clips, setClips] = useState<LabClip[] | null>(null);
   const [runs, setRuns] = useState<Record<string, LabRerun> | null>(null);
