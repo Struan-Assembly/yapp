@@ -783,9 +783,11 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
       </section>
 
       <section className="group">
-        <div className="group-head">
-          <h2>{rules.length === 1 ? "1 word" : `${rules.length} words`}</h2>
-        </div>
+        {rules.length > 0 && (
+          <div className="group-head">
+            <h2>{rules.length === 1 ? "1 word" : `${rules.length} words`}</h2>
+          </div>
+        )}
         {rules.length === 0 ? (
           <div className="card empty">
             <p>No words yet. Add a name or term above and Yapp will spell it your way from now on.</p>

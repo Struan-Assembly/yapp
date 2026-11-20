@@ -1,0 +1,9 @@
+# Windows: reach ready, then the empty Vocabulary page. Start with --seed-history.
+waitfor Download
+click Download
+waitfor Change shortcut
+wait 1000
+click Vocabulary
+waitfor Write it as
+wait 800
+shot win-vocab-empty
