@@ -18,7 +18,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 
 /// How long the microphone stays open after a recording.
-const WARM_FOR: Duration = Duration::from_secs(5 * 60);
+const WARM_FOR: Duration = Duration::from_secs(60);
 /// Audio kept from just before the shortcut is pressed.
 const PRE_ROLL_SECS: f32 = 0.4;
 /// A stream with no audio callback for this long counts as dead: an unplugged

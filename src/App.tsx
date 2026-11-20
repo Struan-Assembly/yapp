@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   api,
   onModel,
@@ -139,22 +139,18 @@ export function App() {
                     <div className="hint">Not connected. Yapp uses the system default until it's back.</div>
                   )}
                 </div>
-                <select
-                  id="microphone"
-                  aria-labelledby="microphone-label"
+                <Select
+                  labelledBy="microphone-label"
                   value={settings.microphone ?? ""}
-                  onChange={(e) => save({ microphone: e.target.value || null })}
-                >
-                  <option value="">System default</option>
-                  {settings.microphone && !mics.includes(settings.microphone) && (
-                    <option value={settings.microphone}>{settings.microphone} (not connected)</option>
-                  )}
-                  {mics.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => save({ microphone: v || null })}
+                  options={[
+                    { value: "", label: "System default" },
+                    ...(settings.microphone && !mics.includes(settings.microphone)
+                      ? [{ value: settings.microphone, label: `${settings.microphone} (not connected)` }]
+                      : []),
+                    ...mics.map((m) => ({ value: m, label: m })),
+                  ]}
+                />
               </div>
               <div className="row">
                 <div className="text">
@@ -424,6 +420,123 @@ function SetupStage({ model, perms }: { model: ModelStatus; perms: Permissions }
         )}
       </ol>
     </section>
+  );
+}
+
+/** A dropdown drawn by the page, so it matches the theme on every platform
+ * (the native Windows list ignores dark mode). */
+function Select(props: {
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  labelledBy: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const selected = Math.max(
+    0,
+    props.options.findIndex((o) => o.value === props.value),
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const blur = () => setOpen(false);
+    window.addEventListener("mousedown", close);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("blur", blur);
+    };
+  }, [open]);
+
+  const show = () => {
+    setActive(selected);
+    setOpen(true);
+  };
+  const pick = (i: number) => {
+    setOpen(false);
+    button.current?.focus();
+    if (props.options[i] && props.options[i].value !== props.value) props.onChange(props.options[i].value);
+  };
+  const onKey = (e: ReactKeyboardEvent) => {
+    const last = props.options.length - 1;
+    if (!open) {
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) {
+        e.preventDefault();
+        show();
+      }
+      return;
+    }
+    if (e.key === "Escape" || e.key === "Tab") {
+      if (e.key === "Escape") e.preventDefault();
+      setOpen(false);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((a) => Math.min(last, a + 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((a) => Math.max(0, a - 1));
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      setActive(e.key === "Home" ? 0 : last);
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      pick(active);
+    }
+  };
+
+  return (
+    <div className="select" ref={root}>
+      <button
+        ref={button}
+        type="button"
+        className="select-button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-labelledby={props.labelledBy}
+        aria-activedescendant={open ? `${props.labelledBy}-opt-${active}` : undefined}
+        onClick={() => (open ? setOpen(false) : show())}
+        onKeyDown={onKey}
+      >
+        <span className="select-value">{props.options[selected]?.label}</span>
+        <svg width="8" height="12" viewBox="0 0 8 12" aria-hidden="true">
+          <path
+            d="M1 4.5l3-3 3 3M1 7.5l3 3 3-3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+      {open && (
+        <ul className="menu" role="listbox" aria-labelledby={props.labelledBy}>
+          {props.options.map((o, i) => (
+            <li
+              key={o.value || "default"}
+              id={`${props.labelledBy}-opt-${i}`}
+              role="option"
+              aria-selected={i === selected}
+              className={i === active ? "active" : undefined}
+              onMouseEnter={() => setActive(i)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick(i)}
+            >
+              <span className="check" aria-hidden="true">
+                {i === selected && <Tick />}
+              </span>
+              <span className="label">{o.label}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

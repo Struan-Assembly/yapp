@@ -172,6 +172,11 @@ impl Controller {
         // Show the overlay right away; it turns live once audio flows.
         *self.started.lock().unwrap() = Some(Instant::now());
         self.set_phase(Phase::Starting);
+        if beep {
+            // Opens the audio output while the microphone opens, so the tone
+            // isn't lost to a slow output start.
+            sound::prepare();
+        }
         if let Err(e) = self.recorder.start(mic) {
             self.set_phase(Phase::Idle);
             self.emit_state(Some(format!("Couldn't open the microphone: {e:#}")));
