@@ -1,6 +1,6 @@
 //! Menu bar / system tray icon and menu.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -18,19 +18,23 @@ pub struct Tray {
     icon: TrayIcon,
     status: MenuItem<Wry>,
     recent: Submenu<Wry>,
+    /// What is stopping dictation, and the phase the tray is showing.
+    shown: Mutex<(Option<String>, Phase)>,
 }
 
-fn icon_bytes(phase: Phase) -> &'static [u8] {
+fn icon_bytes(phase: Phase, problem: bool) -> &'static [u8] {
     // macOS uses black template icons that the system recolors; Windows uses
     // coral icons that read on light and dark taskbars.
     #[cfg(target_os = "macos")]
     match phase {
+        Phase::Idle if problem => include_bytes!("../icons/tray/attention.png"),
         Phase::Starting | Phase::Recording => include_bytes!("../icons/tray/recording.png"),
         Phase::Transcribing => include_bytes!("../icons/tray/transcribing.png"),
         _ => include_bytes!("../icons/tray/idle.png"),
     }
     #[cfg(not(target_os = "macos"))]
     match phase {
+        Phase::Idle if problem => include_bytes!("../icons/tray/attention-color.png"),
         Phase::Starting | Phase::Recording => include_bytes!("../icons/tray/recording-color.png"),
         Phase::Transcribing => include_bytes!("../icons/tray/transcribing-color.png"),
         _ => include_bytes!("../icons/tray/idle-color.png"),
@@ -58,7 +62,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<Tray> {
     )?;
 
     let icon = TrayIconBuilder::with_id("yapp")
-        .icon(Image::from_bytes(icon_bytes(Phase::Idle))?)
+        .icon(Image::from_bytes(icon_bytes(Phase::Idle, false))?)
         .icon_as_template(cfg!(target_os = "macos"))
         .tooltip("Yapp")
         .menu(&menu)
@@ -75,7 +79,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<Tray> {
             }
         })
         .build(app)?;
-    Ok(Tray { app: app.clone(), icon, status, recent })
+    Ok(Tray { app: app.clone(), icon, status, recent, shown: Mutex::new((None, Phase::Idle)) })
 }
 
 fn empty_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
@@ -93,12 +97,31 @@ fn menu_text(text: &str) -> String {
 
 impl Tray {
     pub fn set_phase(&self, phase: Phase) {
-        if let Ok(img) = Image::from_bytes(icon_bytes(phase)) {
+        let mut shown = self.shown.lock().unwrap();
+        shown.1 = phase;
+        self.apply(&shown);
+    }
+
+    /// Shows what is stopping dictation, or clears it. While a dictation is
+    /// under way the phase wins, and the problem returns when it ends.
+    pub fn set_problem(&self, problem: Option<&str>) {
+        let mut shown = self.shown.lock().unwrap();
+        shown.0 = problem.map(str::to_string);
+        self.apply(&shown);
+    }
+
+    fn apply(&self, (problem, phase): &(Option<String>, Phase)) {
+        let problem = problem.as_deref().filter(|_| *phase == Phase::Idle);
+        if let Ok(img) = Image::from_bytes(icon_bytes(*phase, problem.is_some())) {
             let _ = self.icon.set_icon(Some(img));
             #[cfg(target_os = "macos")]
             let _ = self.icon.set_icon_as_template(true);
         }
-        let _ = self.status.set_text(status_text(phase));
+        let _ = self.status.set_text(problem.unwrap_or(status_text(*phase)));
+        let _ = self.icon.set_tooltip(Some(match problem {
+            Some(p) => format!("Yapp: {p}"),
+            None => "Yapp".to_string(),
+        }));
     }
 
     /// Lists the newest dictations; clicking one copies its full text.

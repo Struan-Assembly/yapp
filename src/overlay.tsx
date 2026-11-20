@@ -9,6 +9,7 @@ function Overlay() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [enabled, setEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reason, setReason] = useState<string | null>(null);
   const [level, setLevel] = useState(0);
   const errorTimer = useRef<number>();
 
@@ -18,6 +19,7 @@ function Overlay() {
       setEnabled(s.showOverlay);
       if (s.error && s.phase === "idle") {
         setError(s.error);
+        setReason(s.problem);
         window.clearTimeout(errorTimer.current);
         errorTimer.current = window.setTimeout(() => setError(null), 3500);
       } else if (s.phase !== "idle") {
@@ -61,7 +63,7 @@ function Overlay() {
             <span>Transcribing</span>
           </>
         )}
-        {kind === "error" && <span>Problem. Open Yapp for details</span>}
+        {kind === "error" && <span>{reason ?? "Problem. Open Yapp for details"}</span>}
       </div>
     </div>
   );

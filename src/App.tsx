@@ -3,12 +3,14 @@ import {
   api,
   onHistory,
   onModel,
+  onProblem,
   onState,
   onWindowFocus,
   type HistoryEntry,
   type ModelStatus,
   type Permissions,
   type Phase,
+  type Problem,
   type Settings,
   type VocabRule,
 } from "./api";
@@ -79,6 +81,7 @@ export function App() {
   const [mics, setMics] = useState<string[]>([]);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
   const [mac, setMac] = useState(true);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [page, setPage] = useState<Page>("home");
@@ -93,12 +96,14 @@ export function App() {
     api.listMicrophones().then(setMics);
     api.platform().then((p) => setMac(p === "macos"));
     api.getHistory().then(setHistory);
+    api.currentProblem().then(setProblem);
     getVersion().then(setVersion, () => {});
     const unState = onState((s) => {
       setPhase(s.phase);
       if (s.error) setError(s.error);
     });
     const unModel = onModel(setModel);
+    const unProblem = onProblem(setProblem);
     const unHistory = onHistory(setHistory);
     // Permissions change in System Settings and microphones come and go,
     // so re-check whenever the window gains focus.
@@ -109,6 +114,7 @@ export function App() {
     return () => {
       unState.then((f) => f());
       unModel.then((f) => f());
+      unProblem.then((f) => f());
       unHistory.then((f) => f());
       unFocus.then((f) => f());
     };
@@ -192,6 +198,19 @@ export function App() {
                   <p>Names and words Yapp keeps getting wrong. Each one is fixed every time you dictate.</p>
                 )}
               </header>
+            )}
+
+            {page === "home" && problem && !problem.setup && (
+              <div className="banner" role="status">
+                <span className="icon">
+                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                    <circle cx="8" cy="8" r="7" fill="currentColor" />
+                    <rect x="7.1" y="3.8" width="1.8" height="5.4" rx="0.9" fill="#fff" />
+                    <circle cx="8" cy="11.6" r="1.05" fill="#fff" />
+                  </svg>
+                </span>
+                <p>{problem.text}</p>
+              </div>
             )}
 
             {error && (

@@ -6,6 +6,7 @@ mod logging;
 mod models;
 mod paste;
 mod permissions;
+mod problem;
 mod recorder;
 mod settings;
 mod sound;
@@ -70,6 +71,12 @@ fn hotkey_health(ctl: Ctl) -> hotkey::Health {
 #[tauri::command]
 fn mic_health(ctl: Ctl) -> recorder::MicHealth {
     ctl.mic_health()
+}
+
+/// What is stopping dictation right now, if anything.
+#[tauri::command]
+fn current_problem(ctl: Ctl) -> Option<problem::Problem> {
+    ctl.problem()
 }
 
 #[tauri::command]
@@ -225,11 +232,18 @@ pub fn run() {
             }
 
             let _ = ctl.tray.set(tray::create(&handle)?);
+            ctl.sync_tray();
             // Debug builds can start with sample dictations, for pictures of
             // the history without speaking. Release builds ignore the flag.
             #[cfg(debug_assertions)]
             if std::env::args().any(|a| a == "--seed-history") {
                 ctl.seed_history();
+            }
+            // Debug builds can be told to show a problem, for pictures:
+            // --force-problem=shortcut|mic|model|accessibility.
+            #[cfg(debug_assertions)]
+            if let Some(kind) = std::env::args().find_map(|a| a.strip_prefix("--force-problem=").map(str::to_string)) {
+                ctl.force_problem(&kind);
             }
             let hk = {
                 let (ctl, health) = (ctl.clone(), ctl.clone());
@@ -281,6 +295,7 @@ pub fn run() {
             window_material,
             hotkey_health,
             mic_health,
+            current_problem,
             get_history,
             copy_history_item,
             clear_history,

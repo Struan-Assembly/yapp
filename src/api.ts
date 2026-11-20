@@ -46,6 +46,14 @@ export interface StatePayload {
   phase: Phase;
   error: string | null;
   showOverlay: boolean;
+  /** The plain reason a failed start has, when it is known. */
+  problem: string | null;
+}
+
+/** What is stopping dictation. `setup` ones are explained by Get started. */
+export interface Problem {
+  text: string;
+  setup: boolean;
 }
 
 export interface Permissions {
@@ -67,11 +75,16 @@ export const api = {
   getHistory: () => invoke<HistoryEntry[]>("get_history"),
   copyHistoryItem: (at: number) => invoke<void>("copy_history_item", { at }),
   clearHistory: () => invoke<void>("clear_history"),
+  currentProblem: () => invoke<Problem | null>("current_problem"),
   windowMaterial: () => invoke<"vibrancy" | "mica" | "none">("window_material"),
 };
 
 export function onState(cb: (p: StatePayload) => void): Promise<UnlistenFn> {
   return listen<StatePayload>("yapp://state", (e) => cb(e.payload));
+}
+
+export function onProblem(cb: (p: Problem | null) => void): Promise<UnlistenFn> {
+  return listen<Problem | null>("yapp://problem", (e) => cb(e.payload));
 }
 
 export function onModel(cb: (m: ModelStatus) => void): Promise<UnlistenFn> {

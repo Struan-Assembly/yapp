@@ -13,6 +13,7 @@ use yapp_core::Engine;
 
 use crate::history::{Entry, History};
 use crate::hotkey::{Health, Hotkey, HotkeyEvent};
+use crate::problem::{self, Problem};
 use crate::recorder::{MicHealth, Recorder};
 use crate::settings::{self, Mode, Settings};
 use crate::system_events::{self, SystemEvent};
@@ -52,6 +53,8 @@ pub struct StatePayload {
     pub phase: Phase,
     pub error: Option<String>,
     pub show_overlay: bool,
+    /// What is stopping dictation right now, when something is.
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -91,7 +94,11 @@ pub struct Controller {
     model: Mutex<ModelStatus>,
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
     history: Mutex<History>,
-    hotkey_health: Mutex<Health>,
+    hotkey_health: Mutex<(Health, Instant)>,
+    mic_seen: Mutex<(MicHealth, Instant)>,
+    problem: Mutex<Option<Problem>>,
+    #[cfg(debug_assertions)]
+    forced_problem: Mutex<Option<Problem>>,
     pub hotkey: OnceLock<Hotkey>,
     pub tray: OnceLock<Tray>,
     events: OnceLock<Sender<Event>>,
@@ -118,7 +125,11 @@ impl Controller {
             }),
             cancel_download: Mutex::new(None),
             history: Mutex::new(History::default()),
-            hotkey_health: Mutex::new(Health::Reinstalling),
+            hotkey_health: Mutex::new((Health::Reinstalling, Instant::now())),
+            mic_seen: Mutex::new((MicHealth::Working, Instant::now())),
+            problem: Mutex::new(None),
+            #[cfg(debug_assertions)]
+            forced_problem: Mutex::new(None),
             hotkey: OnceLock::new(),
             tray: OnceLock::new(),
             events: OnceLock::new(),
@@ -153,6 +164,83 @@ impl Controller {
             }));
         }
         self.apply_mic_mode();
+        let this = self.clone();
+        std::thread::Builder::new()
+            .name("yapp-problem".into())
+            .spawn(move || loop {
+                this.refresh_problem();
+                std::thread::sleep(Duration::from_millis(500));
+            })
+            .expect("spawn problem thread");
+    }
+
+    /// What is stopping dictation right now, from the live health of the
+    /// shortcut, the microphone, Accessibility and the model.
+    fn find_problem(&self) -> Option<Problem> {
+        #[cfg(debug_assertions)]
+        if let Some(p) = self.forced_problem.lock().unwrap().clone() {
+            return Some(p);
+        }
+        let (hotkey, hotkey_for) = {
+            let h = self.hotkey_health.lock().unwrap();
+            (h.0.clone(), h.1.elapsed())
+        };
+        let mic = self.recorder.health();
+        let mic_for = {
+            let mut seen = self.mic_seen.lock().unwrap();
+            if seen.0 != mic {
+                *seen = (mic.clone(), Instant::now());
+            }
+            seen.1.elapsed()
+        };
+        problem::find(&problem::Inputs {
+            model_installed: self.model.lock().unwrap().installed,
+            accessibility_granted: permissions::accessibility_granted(),
+            hotkey: &hotkey,
+            hotkey_for,
+            mic: &mic,
+            mic_for,
+        })
+    }
+
+    /// Tells the tray and Settings when the problem appears, changes or clears.
+    fn refresh_problem(&self) {
+        let now = self.find_problem();
+        {
+            let mut last = self.problem.lock().unwrap();
+            if *last == now {
+                return;
+            }
+            *last = now.clone();
+        }
+        match &now {
+            Some(p) => log::warn!("problem: {}", p.text),
+            None => log::info!("problem cleared"),
+        }
+        if let Some(t) = self.tray.get() {
+            t.set_problem(now.as_ref().map(|p| p.text.as_str()));
+        }
+        let _ = self.app.emit("yapp://problem", now);
+    }
+
+    /// Brings a tray created after the first problem up to date.
+    pub fn sync_tray(&self) {
+        let p = self.problem();
+        if let Some(t) = self.tray.get() {
+            t.set_problem(p.as_ref().map(|p| p.text.as_str()));
+        }
+    }
+
+    /// The problem on show, for Settings.
+    pub fn problem(&self) -> Option<Problem> {
+        self.problem.lock().unwrap().clone()
+    }
+
+    /// Debug builds can be told to show a problem, for pictures.
+    #[cfg(debug_assertions)]
+    pub fn force_problem(&self, kind: &str) {
+        *self.forced_problem.lock().unwrap() = problem::forced(kind);
+        self.refresh_problem();
     }
 
     /// Called from the hotkey thread; returns immediately.
@@ -172,7 +260,7 @@ impl Controller {
 
     /// Whether the shortcut can be heard right now.
     pub fn hotkey_health(&self) -> Health {
-        self.hotkey_health.lock().unwrap().clone()
+        self.hotkey_health.lock().unwrap().0.clone()
     }
 
     /// Whether Yapp can record: working, no microphone, or failed with a reason.
@@ -225,7 +313,7 @@ impl Controller {
                 return;
             }
             Event::HotkeyHealth(h) => {
-                *self.hotkey_health.lock().unwrap() = h.clone();
+                *self.hotkey_health.lock().unwrap() = (h.clone(), Instant::now());
                 let _ = self.app.emit("yapp://hotkey", h);
                 return;
             }
@@ -246,7 +334,7 @@ impl Controller {
     fn start_recording(self: &Arc<Self>) {
         if !self.model.lock().unwrap().installed {
             crate::show_settings(&self.app);
-            self.emit_state(Some("Download the speech model to start dictating.".into()));
+            self.emit_state(Some("Speech model missing. Open Settings to download it.".into()));
             return;
         }
         let (mic, beep) = {
@@ -264,7 +352,9 @@ impl Controller {
         if let Err(e) = self.recorder.start(mic) {
             self.set_phase(Phase::Idle);
             log::warn!("recording not started: {e:#}");
-            self.emit_state(Some(MicHealth::from_error(&e).message()));
+            let health = MicHealth::from_error(&e);
+            let reason = problem::mic_problem(&health).map(|p| p.text);
+            self.emit_state_because(Some(health.message()), reason);
             return;
         }
         self.set_phase(Phase::Recording);
@@ -427,6 +517,13 @@ impl Controller {
     }
 
     pub fn emit_state(&self, error: Option<String>) {
+        let reason = error.as_ref().and_then(|_| self.find_problem()).map(|p| p.text);
+        self.emit_state_because(error, reason);
+    }
+
+    /// `reason` is the short sentence for the overlay when the failure has a
+    /// known cause; without one the overlay keeps its generic message.
+    fn emit_state_because(&self, error: Option<String>, reason: Option<String>) {
         if let Some(e) = &error {
             log::warn!("{e}");
         }
@@ -434,6 +531,7 @@ impl Controller {
             phase: self.phase(),
             error,
             show_overlay: self.settings.lock().unwrap().show_overlay,
+            problem: reason,
         };
         let _ = self.app.emit("yapp://state", payload);
     }

@@ -1373,6 +1373,7 @@ body.overlay {
   align-items: center;
   gap: 10px;
   height: 40px;
+  white-space: nowrap;
   padding: 0 16px 0 12px;
   border-radius: 20px;
   background: var(--pill-bg);
