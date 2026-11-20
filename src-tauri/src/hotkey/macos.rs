@@ -16,6 +16,16 @@ use super::Feed;
 
 extern "C" {
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+    fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
+}
+
+/// kCGEventSourceStateHIDSystemState: the hardware's view of the keyboard.
+const HID_SYSTEM_STATE: i32 = 1;
+
+/// Whether the key is physically held now.
+pub fn is_down(name: &str) -> Option<bool> {
+    let code = (0u16..=0x7F).find(|&c| key_name(c) == Some(name))?;
+    Some(unsafe { CGEventSourceKeyState(HID_SYSTEM_STATE, code) })
 }
 
 /// The live tap, so the callback can re-enable it after a timeout.

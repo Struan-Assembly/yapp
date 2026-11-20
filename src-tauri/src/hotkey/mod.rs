@@ -36,6 +36,10 @@ fn is_modifier(key: &str) -> bool {
     MODIFIERS.contains(&key)
 }
 
+/// Asks the system whether a key is physically down right now. `None` when
+/// the platform can't tell.
+pub type Probe = fn(&str) -> Option<bool>;
+
 /// Tracks held keys and decides when the shortcut fires.
 pub struct Matcher {
     combo: Vec<String>,
@@ -43,11 +47,12 @@ pub struct Matcher {
     active: bool,
     paused: bool,
     handler: Handler,
+    probe: Probe,
 }
 
 impl Matcher {
-    fn new(handler: Handler) -> Self {
-        Self { combo: Vec::new(), down: HashSet::new(), active: false, paused: false, handler }
+    fn new(handler: Handler, probe: Probe) -> Self {
+        Self { combo: Vec::new(), down: HashSet::new(), active: false, paused: false, handler, probe }
     }
 
     /// Feeds one key transition. Returns true when the event should be
@@ -79,6 +84,14 @@ impl Matcher {
             return pressed && in_combo && !is_modifier(key);
         }
 
+        if pressed && in_combo && !already_down {
+            // Key releases can go missing, for example when Win+L or
+            // Ctrl+Alt+Del hands the keyboard to the lock screen. A key left
+            // in `down` would block the shortcut until restart, so drop any
+            // the system says are no longer held.
+            let probe = self.probe;
+            self.down.retain(|k| k == key || probe(k) != Some(false));
+        }
         if pressed && in_combo && !already_down && self.combo.iter().all(|k| self.down.contains(k)) {
             // Only fire when no unrelated keys are held, so Ctrl+Shift+Space
             // doesn't trigger a Ctrl+Space shortcut.
@@ -101,7 +114,13 @@ pub struct Hotkey {
 impl Hotkey {
     /// Starts the platform listener on its own thread.
     pub fn start(handler: Handler) -> Self {
-        let matcher = Arc::new(Mutex::new(Matcher::new(handler)));
+        #[cfg(target_os = "macos")]
+        let probe: Probe = macos::is_down;
+        #[cfg(windows)]
+        let probe: Probe = windows::is_down;
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let probe: Probe = |_| None;
+        let matcher = Arc::new(Mutex::new(Matcher::new(handler, probe)));
         let feed = {
             let matcher = matcher.clone();
             Arc::new(move |key: &str, pressed: bool| -> bool {
@@ -143,7 +162,7 @@ mod tests {
     fn matcher(combo: &[&str]) -> (Matcher, Arc<Mutex<Vec<HotkeyEvent>>>) {
         let log = Arc::new(Mutex::new(Vec::new()));
         let l = log.clone();
-        let mut m = Matcher::new(Arc::new(move |e| l.lock().unwrap().push(e)));
+        let mut m = Matcher::new(Arc::new(move |e| l.lock().unwrap().push(e)), |_| None);
         m.combo = combo.iter().map(|s| s.to_string()).collect();
         (m, log)
     }
@@ -180,6 +199,31 @@ mod tests {
         assert!(m.on_key("Space", true)); // repeat stays swallowed
         assert!(m.on_key("Space", false));
         assert_eq!(*log.lock().unwrap(), vec![HotkeyEvent::Pressed, HotkeyEvent::Released]);
+    }
+
+    #[test]
+    fn stale_keys_are_dropped_when_the_system_says_they_are_up() {
+        let (mut m, log) = matcher(&["ControlRight"]);
+        // Win+L: the releases never arrive.
+        m.on_key("MetaLeft", true);
+        m.on_key("KeyL", true);
+        m.on_key("ControlRight", true);
+        m.on_key("ControlRight", false);
+        assert!(log.lock().unwrap().is_empty());
+
+        m.probe = |k| Some(k == "ControlRight");
+        m.on_key("ControlRight", true);
+        m.on_key("ControlRight", false);
+        assert_eq!(*log.lock().unwrap(), vec![HotkeyEvent::Pressed, HotkeyEvent::Released]);
+    }
+
+    #[test]
+    fn held_keys_still_block_when_the_system_agrees() {
+        let (mut m, log) = matcher(&["ControlRight"]);
+        m.probe = |_| Some(true);
+        m.on_key("ShiftLeft", true);
+        m.on_key("ControlRight", true);
+        assert!(log.lock().unwrap().is_empty());
     }
 
     #[test]
