@@ -40,9 +40,17 @@ fn casual(text: &str) -> String {
     let body = text.trim_end();
     match body.strip_suffix('.') {
         // "etc..." and "..." keep their dots.
-        Some(rest) if !rest.ends_with('.') => rest.to_string(),
+        Some(rest) if !rest.ends_with('.') && !ends_with_abbreviation(rest) => rest.to_string(),
         _ => body.to_string(),
     }
+}
+
+/// "p.m", "e.g", "U.S": the last word is single letters joined by dots.
+fn ends_with_abbreviation(rest: &str) -> bool {
+    let word = rest.rsplit(char::is_whitespace).next().unwrap_or("");
+    let mut parts = word.split('.');
+    let all_letters = |p: &str| p.chars().count() == 1 && p.chars().all(char::is_alphabetic);
+    word.contains('.') && parts.all(all_letters)
 }
 
 fn plain(text: &str) -> String {
@@ -128,6 +136,14 @@ mod tests {
         assert_eq!(apply("Sounds good. See you at three.", Style::Casual), "Sounds good. See you at three");
         assert_eq!(apply("See you at three?", Style::Casual), "See you at three?");
         assert_eq!(apply("Wait...", Style::Casual), "Wait...");
+    }
+
+    #[test]
+    fn casual_keeps_the_dot_of_an_abbreviation() {
+        assert_eq!(apply("Call me at 5 p.m.", Style::Casual), "Call me at 5 p.m.");
+        assert_eq!(apply("Bring snacks, e.g.", Style::Casual), "Bring snacks, e.g.");
+        assert_eq!(apply("Made in the U.S.", Style::Casual), "Made in the U.S.");
+        assert_eq!(apply("See you at three.", Style::Casual), "See you at three");
     }
 
     #[test]

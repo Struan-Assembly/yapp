@@ -152,7 +152,7 @@ pub fn run_traced<E: DerefMut<Target = Engine>>(
         None => text,
     };
     let clock = Instant::now();
-    let text = vocab::apply(&text, opts.rules);
+    let text = vocab::apply_with(&text, opts.rules, opts.style != Some(Style::Plain));
     t.vocab = clock.elapsed();
     Ok(Some(text))
 }

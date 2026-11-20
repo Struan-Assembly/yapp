@@ -18,6 +18,12 @@ pub struct Rule {
 /// any capital ("iPhone") is always written as typed. Rules with an empty
 /// `heard` or `written` are skipped, so a half-filled rule removes nothing.
 pub fn apply(text: &str, rules: &[Rule]) -> String {
+    apply_with(text, rules, true)
+}
+
+/// Like `apply`; with `capitalise` false (the plain style) an all-lowercase
+/// replacement is never given a sentence-start capital.
+pub fn apply_with(text: &str, rules: &[Rule], capitalise: bool) -> String {
     let tokens = tokenize(text);
     let rules: Vec<(Vec<String>, &str)> = rules
         .iter()
@@ -64,7 +70,7 @@ pub fn apply(text: &str, rules: &[Rule]) -> String {
         let written = rules[r].1;
         out.push_str(&text[pos..first.start]);
         out.push_str(lead);
-        if starts_sentence(text, &tokens, start) && !written.chars().any(char::is_uppercase) {
+        if capitalise && starts_sentence(text, &tokens, start) && !written.chars().any(char::is_uppercase) {
             let mut chars = written.chars();
             out.extend(chars.next().into_iter().flat_map(char::to_uppercase));
             out.push_str(chars.as_str());
@@ -181,6 +187,14 @@ mod tests {
             "Kubernetes is down. Restart kubernetes? Kubernetes.\nKubernetes"
         );
         assert_eq!(apply("Eye phone works. \"Eye phone\" too", &r), "iPhone works. \"iPhone\" too");
+    }
+
+    #[test]
+    fn plain_style_keeps_a_lowercase_replacement_lowercase() {
+        let r = rules(&[("cube cuddle", "kubectl"), ("eye phone", "iPhone")]);
+        assert_eq!(apply_with("cube cuddle get pods\ncube cuddle apply", &r, false), "kubectl get pods\nkubectl apply");
+        assert_eq!(apply_with("eye phone works", &r, false), "iPhone works");
+        assert_eq!(apply_with("cube cuddle get pods", &r, true), "Kubectl get pods");
     }
 
     #[test]
