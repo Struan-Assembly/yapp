@@ -3,7 +3,9 @@
 
 pub mod audio;
 pub mod cleanup;
+pub mod decode;
 pub mod engine;
+pub mod file;
 pub mod lab;
 pub mod pipeline;
 pub mod score;
