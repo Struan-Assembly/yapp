@@ -231,7 +231,19 @@ impl Worker {
             && matches!((&self.live, &target), (Some(l), Ok((name, _))) if &l.device == name);
         if !reusable {
             self.close();
-            self.live = Some(open_with_retry(target, self.level.clone())?);
+            let t = Instant::now();
+            let live = open_with_retry(target, self.level.clone())?;
+            let opened = t.elapsed().as_millis();
+            // Speech before the first callback is lost, so the caller stays in
+            // Starting (no start sound) until audio flows.
+            let flowing = wait_for_audio(&live.shared);
+            log::info!(
+                "microphone {:?} cold start: opened in {opened} ms, audio {} after {} ms",
+                live.device,
+                if flowing { "flowing" } else { "not flowing" },
+                t.elapsed().as_millis()
+            );
+            self.live = Some(live);
         }
         if let Some(l) = &self.live {
             let mut b = l.shared.buffers.lock().unwrap();
@@ -318,6 +330,18 @@ impl Worker {
             }
         }
     }
+}
+
+/// Waits for the first audio callback of a fresh stream, up to the grace
+/// period after which it counts as dead. True once audio arrives.
+fn wait_for_audio(shared: &Shared) -> bool {
+    while shared.last_audio.load(Ordering::Relaxed) == 0 {
+        if shared.opened.elapsed() >= Duration::from_millis(FIRST_AUDIO_MS) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
 }
 
 fn device_name(d: &cpal::Device) -> Option<String> {

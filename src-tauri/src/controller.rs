@@ -21,6 +21,10 @@ use crate::{models, paste, permissions, sound};
 
 /// Presses shorter than this in hold mode are treated as accidental.
 const MIN_HOLD: Duration = Duration::from_millis(250);
+/// Audio still captured after the key is released, since people often let go
+/// while saying the last syllable. On fixture WAVs, cutting 250 ms off the end
+/// of speech lost the last word.
+const TAIL: Duration = Duration::from_millis(250);
 
 /// Work for the controller thread.
 enum Event {
@@ -197,7 +201,7 @@ impl Controller {
         let event = match event {
             Event::Hotkey(e) => e,
             // Keep what was captured before the disconnect.
-            Event::MicLost if self.phase() == Phase::Recording => return self.finish_recording(),
+            Event::MicLost if self.phase() == Phase::Recording => return self.finish_recording(Duration::ZERO),
             Event::MicLost => return,
             Event::System(e) => {
                 // The user left: the shortcut's release will never arrive,
@@ -216,8 +220,8 @@ impl Controller {
         };
         match (event, mode, self.phase()) {
             (HotkeyEvent::Pressed, _, Phase::Idle) => self.start_recording(),
-            (HotkeyEvent::Pressed, Mode::Toggle, Phase::Recording) => self.finish_recording(),
-            (HotkeyEvent::Released, Mode::Hold, Phase::Recording) => self.finish_recording(),
+            (HotkeyEvent::Pressed, Mode::Toggle, Phase::Recording) => self.finish_recording(TAIL),
+            (HotkeyEvent::Released, Mode::Hold, Phase::Recording) => self.finish_recording(TAIL),
             (HotkeyEvent::Cancelled, _, Phase::Recording) => self.cancel_recording(),
             _ => {}
         }
@@ -260,18 +264,23 @@ impl Controller {
         self.set_phase(Phase::Idle);
     }
 
-    fn finish_recording(self: &Arc<Self>) {
+    /// Stops after `tail` more audio and transcribes. Presses during the tail
+    /// are ignored, since the phase is already Transcribing.
+    fn finish_recording(self: &Arc<Self>, tail: Duration) {
         let released = Instant::now();
         let held = self.started.lock().unwrap().take().map(|t| t.elapsed()).unwrap_or_default();
-        let recording = self.recorder.stop();
-        let stopped = released.elapsed();
         if self.settings.lock().unwrap().mode == Mode::Hold && held < MIN_HOLD {
+            let _ = self.recorder.stop();
             self.set_phase(Phase::Idle);
             return;
         }
         self.set_phase(Phase::Transcribing);
         let this = self.clone();
         std::thread::spawn(move || {
+            std::thread::sleep(tail);
+            let recording = this.recorder.stop();
+            // Release to here includes the tail.
+            let stopped = released.elapsed();
             let (output, rules, remove_fillers, spoken_commands) = {
                 let s = this.settings.lock().unwrap();
                 (
@@ -282,7 +291,7 @@ impl Controller {
                 )
             };
             let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules };
-            // Release to here: stopping the recorder, the phase change and the thread start.
+            // Release to here: the tail, stopping the recorder, the phase change and the thread start.
             let begun = released.elapsed();
             let mut t = Timings::default();
             let result =

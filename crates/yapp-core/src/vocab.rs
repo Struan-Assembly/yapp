@@ -13,7 +13,9 @@ pub struct Rule {
 /// Applies the rules to `text`. Matches whole words or phrases, ignoring case
 /// and the punctuation next to a word, which is kept ("open ai," becomes
 /// "OpenAI,"). Longer rules win over shorter overlapping ones, and each match
-/// is replaced once: replacements are never matched again. Rules with an empty
+/// is replaced once: replacements are never matched again. An all-lowercase
+/// replacement that starts a sentence gets a capital first letter; one with
+/// any capital ("iPhone") is always written as typed. Rules with an empty
 /// `heard` or `written` are skipped, so a half-filled rule removes nothing.
 pub fn apply(text: &str, rules: &[Rule]) -> String {
     let tokens = tokenize(text);
@@ -59,9 +61,16 @@ pub fn apply(text: &str, rules: &[Rule]) -> String {
         let last = &tokens[start + len - 1];
         let (lead, _) = split_punct(&text[first.clone()]);
         let (_, trail) = split_punct(&text[last.clone()]);
+        let written = rules[r].1;
         out.push_str(&text[pos..first.start]);
         out.push_str(lead);
-        out.push_str(rules[r].1);
+        if starts_sentence(text, &tokens, start) && !written.chars().any(char::is_uppercase) {
+            let mut chars = written.chars();
+            out.extend(chars.next().into_iter().flat_map(char::to_uppercase));
+            out.push_str(chars.as_str());
+        } else {
+            out.push_str(written);
+        }
         out.push_str(trail);
         pos = last.end;
     }
@@ -80,6 +89,16 @@ fn matches(text: &str, tokens: &[std::ops::Range<usize>], lower: &[String], star
         let (lead, trail) = split_punct(&text[tokens[i].clone()]);
         lower[i] == *w && (i == start || lead.is_empty()) && (i == end - 1 || trail.is_empty())
     })
+}
+
+/// Whether token `i` begins a sentence: it is first, follows a line break, or
+/// follows a token ending in `.`, `?` or `!`.
+fn starts_sentence(text: &str, tokens: &[std::ops::Range<usize>], i: usize) -> bool {
+    let Some(prev) = i.checked_sub(1).map(|p| &tokens[p]) else {
+        return true;
+    };
+    text[prev.end..tokens[i].start].contains('\n')
+        || text[prev.clone()].trim_end_matches(['"', '\'', ')', ']', '”', '’']).ends_with(['.', '?', '!'])
 }
 
 /// Byte ranges of the whitespace-separated tokens.
@@ -152,6 +171,16 @@ mod tests {
     fn writes_the_replacement_as_typed() {
         assert_eq!(apply("deploy to cooper netties", &rules(&[("cooper netties", "Kubernetes")])), "deploy to Kubernetes");
         assert_eq!(apply("my k eight s", &rules(&[("k eight s", "k8S")])), "my k8S");
+    }
+
+    #[test]
+    fn capitalises_a_lowercase_replacement_at_a_sentence_start() {
+        let r = rules(&[("cooper netties", "kubernetes"), ("eye phone", "iPhone")]);
+        assert_eq!(
+            apply("Cooper netties is down. Restart cooper netties? Cooper netties.\ncooper netties", &r),
+            "Kubernetes is down. Restart kubernetes? Kubernetes.\nKubernetes"
+        );
+        assert_eq!(apply("Eye phone works. \"Eye phone\" too", &r), "iPhone works. \"iPhone\" too");
     }
 
     #[test]

@@ -228,6 +228,24 @@ mod tests {
     }
 
     #[test]
+    fn next_sentence_starts_with_a_capital() {
+        // After a removed leading filler.
+        assert_eq!(both("Um, so we should go."), "So we should go.");
+        assert_eq!(both("Uh, um, so we should go."), "So we should go.");
+        // After scratch that, with and without Parakeet's capital.
+        assert_eq!(both("I left. We should go. Scratch that. we should stay."), "I left. We should stay.");
+        assert_eq!(both("We should go, scratch that, we should stay."), "We should stay.");
+        // After new line and new paragraph, also when a filler follows.
+        assert_eq!(both("Hello, new line, thanks."), "Hello\nThanks.");
+        assert_eq!(both("Hello. New paragraph, um, thanks."), "Hello.\n\nThanks.");
+        // What Parakeet wrote for the fixture WAV.
+        assert_eq!(
+            both("Um, so we should go home. Scratch that. We should stay, new paragraph. Thanks."),
+            "We should stay\n\nThanks."
+        );
+    }
+
+    #[test]
     fn each_flag_off_leaves_its_part() {
         assert_eq!(clean("Um, hello. New line. Bye.", false, true), "Um, hello.\nBye.");
         assert_eq!(clean("Um, hello. New line. Bye.", true, false), "Hello. New line. Bye.");

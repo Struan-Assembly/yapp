@@ -125,11 +125,14 @@ pub fn trim_silence(samples: &[f32], rate: u32, min_speech_ms: u32) -> Option<Ve
     }
     let levels: Vec<f32> = samples.chunks(frame).map(rms).collect();
 
-    // Noise floor: a low percentile of frame levels.
+    // Noise floor: a low percentile of frame levels. When speech fills the
+    // whole recording that percentile is speech, not noise, so the threshold
+    // is capped: anything louder than -40 dBFS counts as speech, which keeps a
+    // quiet first or last word.
     let mut sorted = levels.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let floor = sorted[sorted.len() / 10];
-    let threshold = (floor * 3.0).max(0.006);
+    let threshold = (floor * 3.0).clamp(0.006, 0.01);
 
     let voiced: Vec<bool> = levels.iter().map(|&l| l > threshold).collect();
     let speech_frames = voiced.iter().filter(|&&v| v).count();
@@ -195,5 +198,22 @@ mod tests {
         assert!(secs > 1.0 && secs < 1.6, "kept {secs}s");
 
         assert!(trim_silence(&vec![0.0005f32; rate as usize * 2], rate, 200).is_none());
+    }
+
+    #[test]
+    fn trim_keeps_quiet_first_and_last_words() {
+        let rate = 16_000;
+        let quiet = || tone(200.0, rate, 0.4, 0.02);
+        let speech = [quiet(), tone(300.0, rate, 1.0, 0.3), quiet()].concat();
+
+        // Speech touching both ends of the recording is kept whole.
+        assert_eq!(trim_silence(&speech, rate, 200).unwrap().len(), speech.len());
+
+        // With silence around it, only the silence beyond the padding goes.
+        let silence = vec![0.0005f32; rate as usize];
+        let audio = [silence.clone(), speech.clone(), silence].concat();
+        let trimmed = trim_silence(&audio, rate, 200).unwrap();
+        let secs = trimmed.len() as f32 / rate as f32;
+        assert!(secs >= 1.8 && secs < 2.4, "kept {secs}s");
     }
 }
