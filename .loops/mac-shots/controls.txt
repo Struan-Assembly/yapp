@@ -1,8 +1,13 @@
-# First-run Settings, then Vocabulary and History cards, to check every .btn
+# First-run Home, then the Vocabulary and Settings pages, to check every .btn
 # and the shortcut keycap against the other controls. Start with --seed-history.
 waitfor Get started
 wait 1000
 shot controls-first-run
+click Vocabulary
 click Add word
 wait 500
-shot controls-vocabulary-history
+shot controls-vocabulary
+click Settings
+waitfor Dictation
+wait 500
+shot controls-settings

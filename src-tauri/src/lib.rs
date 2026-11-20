@@ -63,8 +63,8 @@ fn get_history(ctl: Ctl) -> Vec<history::Entry> {
 }
 
 #[tauri::command]
-fn copy_history_item(ctl: Ctl, index: usize) -> Result<(), String> {
-    ctl.copy_history_item(index).map_err(|e| format!("{e:#}"))
+fn copy_history_item(ctl: Ctl, at: u64) -> Result<(), String> {
+    ctl.copy_history_item(at).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]

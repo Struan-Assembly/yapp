@@ -1,4 +1,4 @@
 # Settings title bar and border with accent colour on title bars switched on.
-waitfor Shortcut
+waitfor Download
 wait 1500
 shot settings-titlebar

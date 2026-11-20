@@ -19,6 +19,58 @@ function formatMB(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
+type Page = "home" | "vocabulary" | "settings";
+
+const PAGES: { id: Page; label: string; icon: JSX.Element }[] = [
+  {
+    id: "home",
+    label: "Home",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+        <path
+          d="M3.5 8.6L10 3.5l6.5 5.1V15a1.5 1.5 0 0 1-1.5 1.5h-2.6v-4.3H7.6v4.3H5A1.5 1.5 0 0 1 3.5 15z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+      </svg>
+    ),
+  },
+  {
+    id: "vocabulary",
+    label: "Vocabulary",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+        <path
+          d="M4 4.5A1.5 1.5 0 0 1 5.5 3H16v11.5H5.5A1.5 1.5 0 0 0 4 16zm0 11.5A1.5 1.5 0 0 0 5.5 17.5H16v-3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+        <path d="M7.5 7h5M7.5 10h3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "settings",
+    label: "Settings",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+        <path
+          d="M3.5 6h6M13.5 6h3M3.5 14h3M10.5 14h6"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+        <circle cx="11.5" cy="6" r="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <circle cx="8.5" cy="14" r="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      </svg>
+    ),
+  },
+];
+
 export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [model, setModel] = useState<ModelStatus | null>(null);
@@ -28,6 +80,9 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [mac, setMac] = useState(true);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [page, setPage] = useState<Page>("home");
+  const scroller = useRef<HTMLDivElement>(null);
+  const focusAfterNav = useRef<string | null>(null);
 
   useEffect(() => {
     api.getSettings().then(setSettings);
@@ -56,6 +111,18 @@ export function App() {
     };
   }, []);
 
+  // Each page opens at its top, or at the setting a link pointed to.
+  useEffect(() => {
+    const target = focusAfterNav.current && document.getElementById(focusAfterNav.current);
+    focusAfterNav.current = null;
+    if (target) {
+      target.scrollIntoView({ block: "center" });
+      target.focus();
+    } else if (scroller.current) {
+      scroller.current.scrollTop = 0;
+    }
+  }, [page]);
+
   const save = useCallback(
     (patch: Partial<Settings>) => {
       if (!settings) return;
@@ -75,177 +142,223 @@ export function App() {
 
   const needsAccess = perms.needsAccessibility && !perms.accessibility;
   const setupDone = model.installed && !needsAccess;
+  const openSetting = (id: string) => {
+    focusAfterNav.current = id;
+    setPage("settings");
+  };
 
   return (
     <>
       <div className="titlebar" data-tauri-drag-region />
-      <div className="scroll">
-        <main className="page">
-          <header className="masthead" data-tauri-drag-region>
-            <AppTile size={28} />
-            <span className="wordmark">
-              <Wordmark height={19} />
-            </span>
-          </header>
+      <nav className="rail" aria-label="Pages" data-tauri-drag-region>
+        <span className="rail-tile">
+          <AppTile size={26} />
+        </span>
+        {PAGES.map((p) => (
+          <button
+            key={p.id}
+            className="rail-item"
+            aria-current={page === p.id ? "page" : undefined}
+            onClick={() => setPage(p.id)}
+          >
+            {p.icon}
+            <span>{p.label}</span>
+          </button>
+        ))}
+      </nav>
+      <div className="panel">
+        <div className="scroll" ref={scroller}>
+          <main className="page">
+            {page === "home" ? (
+              <header className="masthead" data-tauri-drag-region>
+                <span className="wordmark">
+                  <Wordmark height={19} />
+                </span>
+              </header>
+            ) : (
+              <header className="page-head" data-tauri-drag-region>
+                <h1>{page === "vocabulary" ? "Vocabulary" : "Settings"}</h1>
+                {page === "vocabulary" && (
+                  <p>Fix words Yapp keeps getting wrong. Each one is replaced every time you dictate.</p>
+                )}
+              </header>
+            )}
 
-          {error && (
-            <div className="banner" role="alert">
-              <span className="icon">
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                  <circle cx="8" cy="8" r="7" fill="currentColor" />
-                  <rect x="7.1" y="3.8" width="1.8" height="5.4" rx="0.9" fill="#fff" />
-                  <circle cx="8" cy="11.6" r="1.05" fill="#fff" />
-                </svg>
-              </span>
-              <p>{error}</p>
-              <button onClick={() => setError(null)}>Dismiss</button>
-            </div>
-          )}
-
-          {setupDone ? (
-            <Stage
-              settings={settings}
-              phase={phase}
-              mac={mac}
-              onShortcut={(shortcut) => save({ shortcut })}
-            />
-          ) : (
-            <SetupStage model={model} perms={perms} />
-          )}
-
-          <section className="group">
-            <h2>Dictation</h2>
-            <div className="card">
-              {!setupDone && (
-                <ShortcutRow keys={settings.shortcut} mac={mac} onChange={(shortcut) => save({ shortcut })} />
-              )}
-              <div className="row">
-                <div className="text">
-                  <div className="title">Mode</div>
-                  <div className="hint">
-                    {settings.mode === "hold"
-                      ? "Hold the shortcut while you talk. Let go to type."
-                      : "Press once to start, press again to type."}
-                  </div>
-                </div>
-                <div className="segmented" role="group" aria-label="Mode">
-                  <button aria-pressed={settings.mode === "hold"} onClick={() => save({ mode: "hold" })}>
-                    Hold to talk
-                  </button>
-                  <button aria-pressed={settings.mode === "toggle"} onClick={() => save({ mode: "toggle" })}>
-                    Toggle
-                  </button>
-                </div>
+            {error && (
+              <div className="banner" role="alert">
+                <span className="icon">
+                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                    <circle cx="8" cy="8" r="7" fill="currentColor" />
+                    <rect x="7.1" y="3.8" width="1.8" height="5.4" rx="0.9" fill="#fff" />
+                    <circle cx="8" cy="11.6" r="1.05" fill="#fff" />
+                  </svg>
+                </span>
+                <p>{error}</p>
+                <button onClick={() => setError(null)}>Dismiss</button>
               </div>
-              <div className="row">
-                <div className="text">
-                  <div className="title" id="microphone-label">
-                    Microphone
-                  </div>
-                  {settings.microphone && !mics.includes(settings.microphone) && (
-                    <div className="hint">Not connected. Yapp uses the system default until it's back.</div>
-                  )}
-                </div>
-                <Select
-                  labelledBy="microphone-label"
-                  value={settings.microphone ?? ""}
-                  onChange={(v) => save({ microphone: v || null })}
-                  options={[
-                    { value: "", label: "System default" },
-                    ...(settings.microphone && !mics.includes(settings.microphone)
-                      ? [{ value: settings.microphone, label: `${settings.microphone} (not connected)` }]
-                      : []),
-                    ...mics.map((m) => ({ value: m, label: m })),
-                  ]}
+            )}
+
+            {page === "home" && (
+              <>
+                {setupDone ? (
+                  <Stage
+                    settings={settings}
+                    phase={phase}
+                    mac={mac}
+                    onShortcut={(shortcut) => save({ shortcut })}
+                  />
+                ) : (
+                  <SetupStage model={model} perms={perms} />
+                )}
+                <History
+                  entries={history}
+                  keep={settings.keepHistory}
+                  onTurnOn={() => openSetting("history")}
+                  onError={setError}
                 />
-              </div>
-              <div className="row">
-                <div className="text">
-                  <div className="title">When you finish talking</div>
-                  <div className="hint">
-                    {settings.output === "paste"
-                      ? "The text is pasted where your cursor is, and your clipboard is put back."
-                      : "The text is copied for you to paste."}
+              </>
+            )}
+
+            {page === "vocabulary" && (
+              <Vocabulary rules={settings.vocabulary} onChange={(vocabulary) => save({ vocabulary })} />
+            )}
+
+            {page === "settings" && (
+              <>
+                <section className="group">
+                  <h2>Dictation</h2>
+                  <div className="card">
+                    {!setupDone && (
+                      <ShortcutRow keys={settings.shortcut} mac={mac} onChange={(shortcut) => save({ shortcut })} />
+                    )}
+                    <div className="row">
+                      <div className="text">
+                        <div className="title">Mode</div>
+                        <div className="hint">
+                          {settings.mode === "hold"
+                            ? "Hold the shortcut while you talk. Let go to type."
+                            : "Press once to start, press again to type."}
+                        </div>
+                      </div>
+                      <div className="segmented" role="group" aria-label="Mode">
+                        <button aria-pressed={settings.mode === "hold"} onClick={() => save({ mode: "hold" })}>
+                          Hold to talk
+                        </button>
+                        <button aria-pressed={settings.mode === "toggle"} onClick={() => save({ mode: "toggle" })}>
+                          Toggle
+                        </button>
+                      </div>
+                    </div>
+                    <div className="row">
+                      <div className="text">
+                        <div className="title" id="microphone-label">
+                          Microphone
+                        </div>
+                        {settings.microphone && !mics.includes(settings.microphone) && (
+                          <div className="hint">Not connected. Yapp uses the system default until it's back.</div>
+                        )}
+                      </div>
+                      <Select
+                        labelledBy="microphone-label"
+                        value={settings.microphone ?? ""}
+                        onChange={(v) => save({ microphone: v || null })}
+                        options={[
+                          { value: "", label: "System default" },
+                          ...(settings.microphone && !mics.includes(settings.microphone)
+                            ? [{ value: settings.microphone, label: `${settings.microphone} (not connected)` }]
+                            : []),
+                          ...mics.map((m) => ({ value: m, label: m })),
+                        ]}
+                      />
+                    </div>
+                    <div className="row">
+                      <div className="text">
+                        <div className="title">When you finish talking</div>
+                        <div className="hint">
+                          {settings.output === "paste"
+                            ? "The text is pasted where your cursor is, and your clipboard is put back."
+                            : "The text is copied for you to paste."}
+                        </div>
+                      </div>
+                      <div className="segmented" role="group" aria-label="When you finish talking">
+                        <button aria-pressed={settings.output === "paste"} onClick={() => save({ output: "paste" })}>
+                          Paste
+                        </button>
+                        <button aria-pressed={settings.output === "copy"} onClick={() => save({ output: "copy" })}>
+                          Copy only
+                        </button>
+                      </div>
+                    </div>
+                    <ToggleRow
+                      id="fillers"
+                      title="Remove filler words"
+                      hint="Drops um, uh and er."
+                      checked={settings.removeFillers}
+                      onChange={(removeFillers) => save({ removeFillers })}
+                    />
+                    <ToggleRow
+                      id="commands"
+                      title="Spoken commands"
+                      hint="Say new line, new paragraph or scratch that."
+                      checked={settings.spokenCommands}
+                      onChange={(spokenCommands) => save({ spokenCommands })}
+                    />
                   </div>
-                </div>
-                <div className="segmented" role="group" aria-label="When you finish talking">
-                  <button aria-pressed={settings.output === "paste"} onClick={() => save({ output: "paste" })}>
-                    Paste
-                  </button>
-                  <button aria-pressed={settings.output === "copy"} onClick={() => save({ output: "copy" })}>
-                    Copy only
-                  </button>
-                </div>
-              </div>
-              <ToggleRow
-                id="fillers"
-                title="Remove filler words"
-                hint="Drops um, uh and er."
-                checked={settings.removeFillers}
-                onChange={(removeFillers) => save({ removeFillers })}
-              />
-              <ToggleRow
-                id="commands"
-                title="Spoken commands"
-                hint="Say new line, new paragraph or scratch that."
-                checked={settings.spokenCommands}
-                onChange={(spokenCommands) => save({ spokenCommands })}
-              />
-            </div>
-          </section>
+                </section>
 
-          <Vocabulary rules={settings.vocabulary} onChange={(vocabulary) => save({ vocabulary })} />
+                <section className="group">
+                  <h2>General</h2>
+                  <div className="card">
+                    <ToggleRow
+                      id="history"
+                      title="Keep history"
+                      hint="Your last 20 dictations on Home, to copy one again. Cleared when Yapp quits."
+                      checked={settings.keepHistory}
+                      onChange={(keepHistory) => save({ keepHistory })}
+                    />
+                    <ToggleRow
+                      id="overlay"
+                      title="Show recording indicator"
+                      hint="A small pill at the bottom of the screen while Yapp listens."
+                      checked={settings.showOverlay}
+                      onChange={(showOverlay) => save({ showOverlay })}
+                    />
+                    <ToggleRow
+                      id="instant"
+                      title="Instant start"
+                      hint="Keeps the microphone open so your first word is never cut off. Your system shows the microphone as in use."
+                      checked={settings.instantStart}
+                      onChange={(instantStart) => save({ instantStart })}
+                    />
+                    <ToggleRow
+                      id="sound"
+                      title="Play a sound when listening"
+                      hint="A soft tone the moment Yapp starts hearing you."
+                      checked={settings.startSound}
+                      onChange={(startSound) => save({ startSound })}
+                    />
+                    <ToggleRow
+                      id="login"
+                      title="Start Yapp when you log in"
+                      checked={settings.startAtLogin}
+                      onChange={(startAtLogin) => save({ startAtLogin })}
+                    />
+                  </div>
+                </section>
 
-          <History
-            entries={history}
-            keep={settings.keepHistory}
-            onKeep={(keepHistory) => save({ keepHistory })}
-            onError={setError}
-          />
-
-          <section className="group">
-            <h2>General</h2>
-            <div className="card">
-              <ToggleRow
-                id="overlay"
-                title="Show recording indicator"
-                hint="A small pill at the bottom of the screen while Yapp listens."
-                checked={settings.showOverlay}
-                onChange={(showOverlay) => save({ showOverlay })}
-              />
-              <ToggleRow
-                id="instant"
-                title="Instant start"
-                hint="Keeps the microphone open so your first word is never cut off. Your system shows the microphone as in use."
-                checked={settings.instantStart}
-                onChange={(instantStart) => save({ instantStart })}
-              />
-              <ToggleRow
-                id="sound"
-                title="Play a sound when listening"
-                hint="A soft tone the moment Yapp starts hearing you."
-                checked={settings.startSound}
-                onChange={(startSound) => save({ startSound })}
-              />
-              <ToggleRow
-                id="login"
-                title="Start Yapp when you log in"
-                checked={settings.startAtLogin}
-                onChange={(startAtLogin) => save({ startAtLogin })}
-              />
-            </div>
-          </section>
-
-          <footer className="footer">
-            <svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true">
-              <rect x="1" y="5" width="9" height="6.2" rx="1.6" fill="currentColor" />
-              <path d="M3 5V3.6a2.5 2.5 0 0 1 5 0V5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-            </svg>
-            <span>
-              Everything you say stays on this computer. Speech model: Parakeet TDT 0.6B v3 by NVIDIA, CC BY 4.0.
-            </span>
-          </footer>
-        </main>
+                <footer className="footer">
+                  <svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true">
+                    <rect x="1" y="5" width="9" height="6.2" rx="1.6" fill="currentColor" />
+                    <path d="M3 5V3.6a2.5 2.5 0 0 1 5 0V5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+                  </svg>
+                  <span>
+                    Everything you say stays on this computer. Speech model: Parakeet TDT 0.6B v3 by NVIDIA, CC BY 4.0.
+                  </span>
+                </footer>
+              </>
+            )}
+          </main>
+        </div>
       </div>
     </>
   );
@@ -625,7 +738,6 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
 
   return (
     <section className="group">
-      <h2>Vocabulary</h2>
       <div className="card" ref={list}>
         {rules.map((r, i) => (
           <div className="row vocab" key={i}>
@@ -673,7 +785,7 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
         <div className="row">
           <div className="text">
             {rules.length === 0 && (
-              <div className="hint">Fix words Yapp keeps getting wrong: each one is replaced every time you dictate.</div>
+              <div className="hint">No words yet. Type what Yapp hears and what it should write instead.</div>
             )}
           </div>
           <button className="btn" onClick={add}>
@@ -685,26 +797,29 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
   );
 }
 
-function timeAgo(at: number, now: number): string {
-  const min = Math.floor((now - at) / 60_000);
-  if (min < 1) return "Just now";
-  if (min < 60) return `${min} min ago`;
-  const hr = Math.floor(min / 60);
-  return hr === 1 ? "1 hour ago" : `${hr} hours ago`;
+function clock(at: number): string {
+  return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-/** Recent dictations of this session, to copy one again. */
+function dayLabel(at: number, now: number): string {
+  const day = (t: number) => new Date(t).toDateString();
+  if (day(at) === day(now)) return "Today";
+  if (day(at) === day(now - 86_400_000)) return "Yesterday";
+  return new Date(at).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+}
+
+/** Recent dictations of this session, grouped by day, to copy one again. */
 function History(props: {
   entries: HistoryEntry[];
   keep: boolean;
-  onKeep: (keep: boolean) => void;
+  onTurnOn: () => void;
   onError: (e: string) => void;
 }) {
   const [now, setNow] = useState(Date.now());
   const [copied, setCopied] = useState<number | null>(null);
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30_000);
+    const t = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(t);
   }, []);
   useEffect(() => setNow(Date.now()), [props.entries]);
@@ -714,46 +829,88 @@ function History(props: {
     return () => clearTimeout(t);
   }, [copied]);
 
-  const copy = (i: number) =>
+  const copy = (at: number) =>
     api
-      .copyHistoryItem(i)
-      .then(() => setCopied(props.entries[i].at))
+      .copyHistoryItem(at)
+      .then(() => setCopied(at))
       .catch((e) => props.onError(String(e)));
 
+  const days: { label: string; entries: HistoryEntry[] }[] = [];
+  for (const e of props.entries) {
+    const label = dayLabel(e.at, now);
+    const last = days[days.length - 1];
+    if (last?.label === label) last.entries.push(e);
+    else days.push({ label, entries: [e] });
+  }
+
   return (
-    <section className="group">
-      <h2>History</h2>
-      <div className="card">
-        <ToggleRow
-          id="history"
-          title="Keep history"
-          hint="Your last 20 dictations, to copy one again. Cleared when Yapp quits."
-          checked={props.keep}
-          onChange={props.onKeep}
-        />
-        {props.keep &&
-          props.entries.map((e, i) => (
-            <div className="row history" key={`${e.at}-${i}`}>
-              <div className="text">
-                <div className="entry">{e.text}</div>
-                <div className="hint">{timeAgo(e.at, now)}</div>
-              </div>
-              <button className="btn" aria-label="Copy" onClick={() => copy(i)}>
-                {copied === e.at ? "Copied" : "Copy"}
-              </button>
-            </div>
-          ))}
-        {props.keep && (
-          <div className="row">
-            <div className="text">
-              {props.entries.length === 0 && <div className="hint">Nothing yet. What you dictate shows up here.</div>}
-            </div>
-            <button className="btn" disabled={props.entries.length === 0} onClick={() => api.clearHistory()}>
-              Clear
-            </button>
-          </div>
+    <section className="group recent">
+      <div className="group-head">
+        <h2>Recent</h2>
+        {props.keep && props.entries.length > 0 && (
+          <button className="link" onClick={() => api.clearHistory()}>
+            Clear
+          </button>
         )}
       </div>
+      {!props.keep ? (
+        <div className="card empty">
+          <p>History is off, so your dictations aren't kept.</p>
+          <button className="link" onClick={props.onTurnOn}>
+            Turn on Keep history in Settings
+          </button>
+        </div>
+      ) : props.entries.length === 0 ? (
+        <div className="card empty">
+          <p>Nothing yet. What you dictate shows up here.</p>
+        </div>
+      ) : (
+        days.map((d) => (
+          <div className="day" key={d.label}>
+            <h3>{d.label}</h3>
+            <ul className="card history-list">
+              {d.entries.map((e) => (
+                <li className="history" key={e.at}>
+                  <time dateTime={new Date(e.at).toISOString()}>{clock(e.at)}</time>
+                  <div className="entry">{e.text}</div>
+                  <button
+                    className={`copy ${copied === e.at ? "done" : ""}`}
+                    aria-label="Copy"
+                    title="Copy"
+                    onClick={() => copy(e.at)}
+                  >
+                    {copied === e.at ? (
+                      <>
+                        <Tick />
+                        Copied
+                      </>
+                    ) : (
+                      <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true">
+                        <rect
+                          x="5"
+                          y="5"
+                          width="8"
+                          height="8"
+                          rx="1.8"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                        />
+                        <path
+                          d="M10 3.2A1.8 1.8 0 0 0 8.2 2H3.8A1.8 1.8 0 0 0 2 3.8v4.4A1.8 1.8 0 0 0 3.2 10"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                        />
+                      </svg>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      )}
     </section>
   );
 }

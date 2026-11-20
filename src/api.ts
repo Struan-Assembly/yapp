@@ -65,7 +65,7 @@ export const api = {
   setShortcutCapture: (active: boolean) => invoke<void>("set_shortcut_capture", { active }),
   platform: () => invoke<string>("platform"),
   getHistory: () => invoke<HistoryEntry[]>("get_history"),
-  copyHistoryItem: (index: number) => invoke<void>("copy_history_item", { index }),
+  copyHistoryItem: (at: number) => invoke<void>("copy_history_item", { at }),
   clearHistory: () => invoke<void>("clear_history"),
   windowMaterial: () => invoke<"vibrancy" | "mica" | "none">("window_material"),
 };

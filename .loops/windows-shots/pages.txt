@@ -1,0 +1,24 @@
+# First-run Home, then Home, Vocabulary and Settings through the rail once the
+# model is downloaded. Start with --seed-history for three sample dictations.
+waitfor Download
+waitfor Recent
+wait 1500
+shot win-first-run
+click Download
+waitfor Download progress
+waitfor Change shortcut
+wait 1000
+shot win-home
+click Vocabulary
+waitfor Add word
+click Add word
+keys open ai
+key tab
+keys OpenAI
+key tab
+wait 500
+shot win-vocabulary
+click Settings
+waitfor Dictation
+wait 800
+shot win-settings

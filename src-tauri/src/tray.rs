@@ -67,8 +67,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<Tray> {
             "settings" => crate::show_settings(app),
             "quit" => app.exit(0),
             id => {
-                if let Some(i) = id.strip_prefix("recent-").and_then(|i| i.parse().ok()) {
-                    if let Err(e) = app.state::<Arc<Controller>>().copy_history_item(i) {
+                if let Some(at) = id.strip_prefix("recent-").and_then(|at| at.parse().ok()) {
+                    if let Err(e) = app.state::<Arc<Controller>>().copy_history_item(at) {
                         log::warn!("{e:#}");
                     }
                 }
@@ -115,9 +115,9 @@ impl Tray {
         if entries.is_empty() {
             self.recent.append(&empty_item(&self.app)?)?;
         }
-        for (i, entry) in entries.iter().take(RECENT).enumerate() {
+        for entry in entries.iter().take(RECENT) {
             let text = menu_text(&history::label(&entry.text));
-            self.recent.append(&MenuItem::with_id(&self.app, format!("recent-{i}"), text, true, None::<&str>)?)?;
+            self.recent.append(&MenuItem::with_id(&self.app, format!("recent-{}", entry.at), text, true, None::<&str>)?)?;
         }
         self.recent.set_enabled(!entries.is_empty())
     }

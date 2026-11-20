@@ -6,13 +6,16 @@
 }
 
 :root {
-  /* The settings page is transparent over the window material (macOS
-     vibrancy, Windows 11 Mica). --bg-solid is used until the material is
-     known and where there is none. Cards use --surface over it, translucent
-     so the material still tints them. */
+  /* The window background is the rail's colour: transparent over macOS
+     vibrancy, the caption colour on Windows 11, and --bg-solid until the
+     material is known and where there is none. Pages sit on --panel, an
+     inset rounded panel, and cards use --surface on it. */
   --bg: var(--bg-solid);
   --bg-solid: #f2efe8;
-  --surface: rgba(255, 255, 255, 0.7);
+  --panel: #fbfaf6;
+  --panel-edge: rgba(10, 43, 50, 0.08);
+  --panel-shadow: 0 1px 3px rgba(10, 43, 50, 0.06);
+  --surface: rgba(255, 255, 255, 0.85);
   --surface-raised: rgba(255, 255, 255, 0.96);
   --surface-edge: rgba(10, 43, 50, 0.085);
   --surface-shadow: 0 1px 2px rgba(10, 43, 50, 0.04), 0 4px 14px -6px rgba(10, 43, 50, 0.08);
@@ -47,7 +50,10 @@
   --radius: 11px;
   --radius-sm: 7px;
   --radius-stage: 16px;
-  --titlebar: 34px;
+  --radius-panel: 12px;
+  --titlebar: 32px;
+  --rail: 76px;
+  --gap: 8px;
 
   /* System font for controls: SF on macOS, Segoe UI Variable on Windows.
      The brand face carries the one headline. */
@@ -66,6 +72,9 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg-solid: #121a1c;
+    --panel: #141b1d;
+    --panel-edge: rgba(255, 255, 255, 0.07);
+    --panel-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
     --surface: rgba(255, 255, 255, 0.05);
     --surface-raised: rgba(255, 255, 255, 0.14);
     --surface-edge: rgba(255, 255, 255, 0.075);
@@ -97,9 +106,20 @@
   }
 }
 
-:root[data-material="vibrancy"],
-:root[data-material="mica"] {
+:root[data-material="vibrancy"] {
   --bg: transparent;
+}
+
+/* Windows 11 paints the caption in Mica's base colour (lib.rs
+   paint_title_bar), so the rail takes the same solid colour and the two read
+   as one surface. */
+:root[data-material="mica"] {
+  --bg: #f3f3f3;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-material="mica"] {
+    --bg: #202020;
+  }
 }
 
 /* Windows 10 has no Mica: match the default system title bar instead, and
@@ -127,6 +147,7 @@
   --radius: 8px;
   --radius-sm: 5px;
   --radius-stage: 10px;
+  --radius-panel: 8px;
 }
 
 * {
@@ -174,8 +195,9 @@ select {
 
 /* Settings window ------------------------------------------------------- */
 
-/* macOS title bar zone: the traffic lights sit in it, the page scrolls below
-   it so nothing passes under or beside them. */
+/* macOS title bar zone: the traffic lights sit in it, over the rail. The
+   panel sits above it, so only the rail top and the gaps around the panel
+   drag the window there; page headers drag it too. */
 .titlebar {
   position: fixed;
   inset: 0 0 auto 0;
@@ -183,9 +205,81 @@ select {
   z-index: 10;
 }
 
-.scroll {
+/* Icon rail: the window's own colour, like the title bar. */
+.rail {
   position: fixed;
-  inset: var(--titlebar) 0 0 0;
+  inset: 0 auto 0 0;
+  width: var(--rail);
+  padding-top: calc(var(--titlebar) + 10px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.rail-tile {
+  display: flex;
+  margin-bottom: 12px;
+  pointer-events: none;
+}
+
+.rail-item {
+  width: 62px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: var(--fw-title);
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.rail-item svg {
+  display: block;
+}
+
+.rail-item:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+
+.rail-item[aria-current="page"] {
+  background: var(--well-hover);
+  color: var(--teal-ink);
+}
+
+:root[data-platform="windows"] .rail {
+  padding-top: 14px;
+}
+
+:root[data-platform="windows"] .rail-item {
+  font-size: 11px;
+}
+
+/* The inset content panel, scrolling on its own. */
+.panel {
+  position: fixed;
+  top: var(--gap);
+  right: var(--gap);
+  bottom: var(--gap);
+  left: var(--rail);
+  z-index: 11;
+  overflow: hidden;
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--panel-edge), var(--panel-shadow);
+}
+
+.scroll {
+  position: absolute;
+  inset: 0;
   overflow-y: auto;
 }
 
@@ -207,24 +301,19 @@ select {
 }
 
 .page {
-  max-width: 560px;
+  max-width: 580px;
   margin: 0 auto;
-  padding: 6px 24px 26px;
+  padding: 22px 26px 28px;
   display: flex;
   flex-direction: column;
   gap: 26px;
 }
 
-:root[data-platform="windows"] .page {
-  padding-top: 18px;
-}
-
 .masthead {
   display: flex;
   align-items: center;
-  gap: 9px;
   color: var(--ink);
-  margin-bottom: -12px;
+  margin-bottom: -10px;
 }
 
 .masthead svg {
@@ -234,6 +323,27 @@ select {
 
 .masthead .wordmark {
   display: flex;
+}
+
+.page-head {
+  margin-bottom: -8px;
+}
+
+.page-head h1 {
+  font-family: var(--font-brand);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  margin: 0;
+  color: var(--ink);
+}
+
+.page-head p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  text-wrap: pretty;
+  pointer-events: none;
 }
 
 /* Error banner */
@@ -650,24 +760,152 @@ select {
   color: var(--ink);
 }
 
-/* History */
+/* Recent dictations on Home: time, text, and a copy action on hover. */
 
-.row.history {
-  align-items: flex-start;
+.group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 4px 7px 13px;
 }
 
-.row.history .btn {
-  margin-top: 1px;
+.group-head h2 {
+  margin: 0;
+}
+
+.link {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: var(--teal-ink);
+  font-size: var(--fs-small);
+  font-weight: var(--fw-strong);
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.card.empty {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.card.empty p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.card.empty .link {
+  margin-left: -4px;
+}
+
+.day + .day {
+  margin-top: 16px;
+}
+
+.day h3 {
+  margin: 0 0 6px 13px;
+  font-size: var(--fs-tiny);
+  font-weight: var(--fw-strong);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.history {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 11px 10px 11px 14px;
+  position: relative;
+  transition: background 0.12s;
+}
+
+.history + .history::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.history:hover {
+  background: var(--well);
+}
+
+.history time {
+  flex: none;
+  width: 64px;
+  color: var(--faint);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45rem;
+  white-space: nowrap;
 }
 
 .entry {
+  flex: 1;
+  min-width: 0;
   color: var(--ink);
-  line-height: 1.4;
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   overflow: hidden;
   overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+}
+
+.copy {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  min-width: 24px;
+  justify-content: center;
+  padding: 0 5px;
+  margin: -1px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: var(--fw-strong);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+
+.history:hover .copy,
+.copy:focus-visible,
+.copy.done {
+  opacity: 1;
+}
+
+.copy:hover {
+  background: var(--well-hover);
+  color: var(--ink);
+}
+
+.copy.done {
+  color: var(--teal-ink);
 }
 
 /* Buttons */

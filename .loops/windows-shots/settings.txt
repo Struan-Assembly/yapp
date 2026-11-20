@@ -1,5 +1,6 @@
-# Settings at first run, then after the model download in the ready state.
-waitfor Shortcut
+# First-run Home, then after the model download in the ready state, then the
+# Settings page through the rail.
+waitfor Download
 wait 1500
 shot settings-first-run
 click Download
@@ -9,3 +10,7 @@ shot settings-downloading
 waitfor Ready
 wait 1000
 shot settings-ready
+click Settings
+waitfor Dictation
+wait 800
+shot settings-page

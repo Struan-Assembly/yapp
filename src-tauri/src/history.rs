@@ -41,8 +41,14 @@ impl History {
         self.entries.iter().cloned().collect()
     }
 
-    pub fn get(&self, index: usize) -> Option<&Entry> {
-        self.entries.get(index)
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The entry delivered at `at`. Looked up by time, not position, so an
+    /// entry added in between never shifts which one is found.
+    pub fn find(&self, at: u64) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.at == at)
     }
 }
 
@@ -96,6 +102,15 @@ mod tests {
         h.push("two", 2);
         h.clear();
         assert!(h.entries().is_empty());
-        assert!(h.get(0).is_none());
+        assert!(h.is_empty());
+    }
+
+    #[test]
+    fn finds_an_entry_by_time_after_newer_ones_arrive() {
+        let mut h = History::default();
+        h.push("first", 10);
+        h.push("second", 20);
+        assert_eq!(h.find(10).unwrap().text, "first");
+        assert!(h.find(30).is_none());
     }
 }

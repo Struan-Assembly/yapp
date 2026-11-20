@@ -1,3 +1,3 @@
-waitfor Shortcut
+waitfor Download
 wait 1500
 shot settings-first-run

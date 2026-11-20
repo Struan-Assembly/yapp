@@ -1,0 +1,28 @@
+# Home, Vocabulary and Settings through the rail. Start the debug build with
+# --seed-history so Home lists three sample dictations. The Mac ready state
+# needs Accessibility, so Home shows Get started here.
+waitfor Get started
+waitfor Recent
+wait 800
+shot home
+click Copy
+wait 200
+shot home-copied
+click Vocabulary
+waitfor Add word
+click Add word
+keys open ai
+key tab
+keys OpenAI
+key return
+keys cooper netties
+key tab
+keys Kubernetes
+key tab
+wait 500
+shot vocabulary
+click Settings
+waitfor Dictation
+wait 500
+shot settings
+tree

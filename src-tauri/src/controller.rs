@@ -349,7 +349,7 @@ impl Controller {
     pub fn clear_history(&self) {
         let had = {
             let mut h = self.history.lock().unwrap();
-            let had = h.get(0).is_some();
+            let had = !h.is_empty();
             h.clear();
             had
         };
@@ -359,12 +359,12 @@ impl Controller {
     }
 
     /// Copies one entry's full text to the clipboard. Copy only, no paste.
-    pub fn copy_history_item(&self, index: usize) -> anyhow::Result<()> {
+    pub fn copy_history_item(&self, at: u64) -> anyhow::Result<()> {
         let text = self
             .history
             .lock()
             .unwrap()
-            .get(index)
+            .find(at)
             .map(|e| e.text.clone())
             .ok_or_else(|| anyhow::anyhow!("That dictation is no longer in the history."))?;
         self.app.clipboard().write_text(text)?;

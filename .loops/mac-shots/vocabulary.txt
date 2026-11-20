@@ -1,7 +1,8 @@
-# Vocabulary card: empty, then with two rules typed in. Enter in "Write as"
+# Vocabulary page: empty, then with two rules typed in. Enter in "Write as"
 # adds the next row and focuses its "Heard as" field.
 waitfor Get started
-waitfor Vocabulary
+click Vocabulary
+waitfor Add word
 click Add word
 wait 500
 shot vocabulary-new-row

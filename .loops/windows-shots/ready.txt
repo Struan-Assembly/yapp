@@ -1,4 +1,4 @@
-waitfor Shortcut
+waitfor Download
 click Download
 waitfor Download progress
 waitfor Change shortcut
