@@ -4,6 +4,7 @@
 pub mod audio;
 pub mod cleanup;
 pub mod engine;
+pub mod pipeline;
 pub mod vocab;
 pub mod wav;
 

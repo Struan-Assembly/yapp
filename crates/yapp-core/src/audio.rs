@@ -12,10 +12,61 @@ pub fn resample(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
     // Low-pass at the lower of the two Nyquist frequencies.
     let cutoff = if ratio > 1.0 { 1.0 / ratio } else { 1.0 } * 0.97;
     let half_taps: f64 = 16.0 / cutoff;
+    let weight = |x: f64| sinc(x * cutoff) * blackman(x / half_taps);
     let out_len = ((input.len() as f64) / ratio).floor() as usize;
-    let mut out = Vec::with_capacity(out_len);
     let last = input.len() as i64 - 1;
 
+    // Output sample j sits at input position j * down / up. With the rates
+    // reduced by their gcd there are only `up` distinct fractional positions,
+    // so the filter weights for each are computed once instead of per sample.
+    let g = gcd(from_rate, to_rate);
+    let (up, down) = ((to_rate / g) as usize, (from_rate / g) as usize);
+    if up > MAX_PHASES {
+        return resample_direct(input, out_len, ratio, half_taps, weight);
+    }
+    let first = (-half_taps).ceil() as i64;
+    let taps = (2.0 * half_taps).floor() as usize + 2;
+    let table: Vec<Vec<f64>> = (0..up)
+        .map(|phase| {
+            let frac = phase as f64 / up as f64;
+            (0..taps).map(|i| weight(first as f64 + i as f64 - frac)).collect()
+        })
+        .collect();
+
+    let mut out = Vec::with_capacity(out_len);
+    for j in 0..out_len {
+        let pos = j * down;
+        let (base, phase) = ((pos / up) as i64, pos % up);
+        let center = base as f64 + phase as f64 / up as f64;
+        // Same tap range as computing each weight on the fly: within half_taps of center.
+        let start = (center - half_taps).ceil().max(0.0) as i64;
+        let end = ((center + half_taps).floor() as i64).min(last);
+        let w = &table[phase];
+        let mut acc = 0.0f64;
+        let mut norm = 0.0f64;
+        for k in start..=end {
+            let wk = w[(k - base - first) as usize];
+            acc += input[k as usize] as f64 * wk;
+            norm += wk;
+        }
+        out.push(if norm.abs() > 1e-9 { (acc / norm) as f32 } else { 0.0 });
+    }
+    out
+}
+
+/// Above this many filter phases (unusual rate pairs) the table would be too
+/// large, and weights are computed per sample instead.
+const MAX_PHASES: usize = 4096;
+
+fn resample_direct(
+    input: &[f32],
+    out_len: usize,
+    ratio: f64,
+    half_taps: f64,
+    weight: impl Fn(f64) -> f64,
+) -> Vec<f32> {
+    let last = input.len() as i64 - 1;
+    let mut out = Vec::with_capacity(out_len);
     for j in 0..out_len {
         let center = j as f64 * ratio;
         let start = (center - half_taps).ceil().max(0.0) as i64;
@@ -23,14 +74,21 @@ pub fn resample(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
         let mut acc = 0.0f64;
         let mut norm = 0.0f64;
         for k in start..=end {
-            let x = k as f64 - center;
-            let w = sinc(x * cutoff) * blackman(x / half_taps);
+            let w = weight(k as f64 - center);
             acc += input[k as usize] as f64 * w;
             norm += w;
         }
         out.push(if norm.abs() > 1e-9 { (acc / norm) as f32 } else { 0.0 });
     }
     out
+}
+
+fn gcd(a: u32, b: u32) -> u32 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
 }
 
 fn sinc(x: f64) -> f64 {
@@ -111,6 +169,19 @@ mod tests {
         let input = tone(12_000.0, 48_000, 1.0, 0.5);
         let out = resample(&input, 48_000, 16_000);
         assert!(rms(&out[1000..15000]) < 0.01);
+    }
+
+    #[test]
+    fn resample_table_matches_per_sample_weights() {
+        let input: Vec<f32> = tone(440.0, 44_100, 0.5, 0.4).iter().zip(tone(3_000.0, 44_100, 0.5, 0.2)).map(|(a, b)| a + b).collect();
+        let fast = resample(&input, 44_100, 16_000);
+        let ratio = 44_100.0 / 16_000.0;
+        let cutoff = 0.97 / ratio;
+        let half = 16.0 / cutoff;
+        let slow = resample_direct(&input, fast.len(), ratio, half, |x| sinc(x * cutoff) * blackman(x / half));
+        assert_eq!(fast.len(), slow.len());
+        let worst = fast.iter().zip(&slow).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(worst < 1e-5, "differs by {worst}");
     }
 
     #[test]

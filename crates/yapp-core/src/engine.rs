@@ -10,6 +10,7 @@
 //! the joint picks a token and how many frames to advance.
 
 use std::path::Path;
+use std::time::Instant;
 
 use anyhow::{anyhow, bail, Context, Result};
 use ort::environment::Environment;
@@ -18,6 +19,7 @@ use ort::session::Session;
 use ort::value::{TensorElementType, ValueType};
 use ort::value::Tensor;
 
+use crate::pipeline::Timings;
 use crate::SAMPLE_RATE;
 
 /// Files that make up a model directory.
@@ -111,13 +113,38 @@ impl Engine {
         })
     }
 
+    /// Runs the model once on a second of generated audio, so the first real
+    /// dictation does not pay ONNX Runtime's first-run setup (measured on an
+    /// M4: the first 1.7 s dictation took 206 ms without it, 99 ms with it).
+    pub fn warm_up(&mut self) -> Result<()> {
+        let n = SAMPLE_RATE as usize;
+        // Quiet noise rather than silence, so every graph runs on real values.
+        let mut seed = 0x2545_f491_u32;
+        let audio: Vec<f32> = (0..n)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                (seed as f32 / u32::MAX as f32 - 0.5) * 0.01
+            })
+            .collect();
+        self.transcribe(&audio).map(|_| ())
+    }
+
     /// Transcribes mono 16 kHz audio.
     pub fn transcribe(&mut self, samples: &[f32]) -> Result<String> {
+        self.transcribe_timed(samples, &mut Timings::default())
+    }
+
+    /// Transcribes mono 16 kHz audio, recording how long the preprocess,
+    /// encode and decode stages took in `t`.
+    pub fn transcribe_timed(&mut self, samples: &[f32], t: &mut Timings) -> Result<String> {
         if samples.len() < SAMPLE_RATE as usize / 10 {
             return Ok(String::new());
         }
 
         // 1. Waveform -> features.
+        let clock = Instant::now();
         let n = samples.len();
         let out = self
             .preprocessor
@@ -132,8 +159,10 @@ impl Engine {
         let (_, flens) = out["features_lens"].try_extract_tensor::<i64>().map_err(ort_err)?;
         let flen = flens[0];
         drop(out);
+        t.preprocess = clock.elapsed();
 
         // 2. Features -> encoder frames, laid out [1, dim, frames].
+        let clock = Instant::now();
         let out = self
             .encoder
             .run(ort::inputs![
@@ -147,10 +176,14 @@ impl Engine {
         let (_, elens) = out["encoded_lengths"].try_extract_tensor::<i64>().map_err(ort_err)?;
         let valid = (elens[0] as usize).min(frames);
         drop(out);
+        t.encode = clock.elapsed();
 
         // 3. Greedy TDT decoding.
+        let clock = Instant::now();
         let tokens = self.decode(&enc, dim, frames, valid)?;
-        Ok(detokenize(&self.vocab, &tokens))
+        let text = detokenize(&self.vocab, &tokens);
+        t.decode = clock.elapsed();
+        Ok(text)
     }
 
     fn decode(&mut self, enc: &[f32], dim: usize, frames: usize, valid: usize) -> Result<Vec<usize>> {

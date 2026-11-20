@@ -2,13 +2,14 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use yapp_core::{audio, cleanup, vocab, Engine, SAMPLE_RATE};
+use yapp_core::pipeline::{self, ms, Timings};
+use yapp_core::Engine;
 
 use crate::history::{Entry, History};
 use crate::hotkey::{Hotkey, HotkeyEvent};
@@ -54,6 +55,22 @@ pub struct ModelStatus {
     pub downloaded: u64,
     pub total: u64,
     pub error: Option<String>,
+}
+
+/// The engine lock, held while the engine is known to be loaded.
+struct LoadedEngine<'a>(MutexGuard<'a, Option<Engine>>);
+
+impl std::ops::Deref for LoadedEngine<'_> {
+    type Target = Engine;
+    fn deref(&self) -> &Engine {
+        self.0.as_ref().expect("engine loaded")
+    }
+}
+
+impl std::ops::DerefMut for LoadedEngine<'_> {
+    fn deref_mut(&mut self) -> &mut Engine {
+        self.0.as_mut().expect("engine loaded")
+    }
 }
 
 pub struct Controller {
@@ -205,8 +222,10 @@ impl Controller {
     }
 
     fn finish_recording(self: &Arc<Self>) {
+        let released = Instant::now();
         let held = self.started.lock().unwrap().take().map(|t| t.elapsed()).unwrap_or_default();
         let recording = self.recorder.stop();
+        let stopped = released.elapsed();
         if self.settings.lock().unwrap().mode == Mode::Hold && held < MIN_HOLD {
             self.set_phase(Phase::Idle);
             return;
@@ -214,31 +233,44 @@ impl Controller {
         self.set_phase(Phase::Transcribing);
         let this = self.clone();
         std::thread::spawn(move || {
-            let result = this.transcribe(recording.samples, recording.rate);
+            let (output, rules, remove_fillers, spoken_commands) = {
+                let s = this.settings.lock().unwrap();
+                (
+                    s.output,
+                    s.vocabulary.iter().map(Into::into).collect::<Vec<_>>(),
+                    s.remove_fillers,
+                    s.spoken_commands,
+                )
+            };
+            let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules };
+            // Release to here: stopping the recorder, the phase change and the thread start.
+            let begun = released.elapsed();
+            let mut t = Timings::default();
+            let result =
+                pipeline::run(&recording.samples, recording.rate, &opts, || this.loaded_engine(), &mut t);
             match result {
                 Ok(Some(text)) => {
-                    let (output, rules, fillers, commands) = {
-                        let s = this.settings.lock().unwrap();
-                        (
-                            s.output,
-                            s.vocabulary.iter().map(Into::into).collect::<Vec<_>>(),
-                            s.remove_fillers,
-                            s.spoken_commands,
-                        )
-                    };
-                    let text = cleanup::clean(&text, fillers, commands);
-                    if text.trim().is_empty() {
-                        this.set_phase(Phase::Idle);
-                        return;
-                    }
-                    let text = vocab::apply(&text, &rules);
-                    this.remember(&text);
                     let output = if permissions::accessibility_granted() {
                         output
                     } else {
                         crate::settings::Output::Copy
                     };
-                    let err = paste::deliver(&this.app, &text, output).err().map(|e| format!("{e:#}"));
+                    let mut pt = paste::Timings::default();
+                    let err = paste::deliver(&this.app, &text, output, &mut pt).err().map(|e| format!("{e:#}"));
+                    let total = released.elapsed();
+                    // Updating the history rebuilds the tray menu on the main
+                    // thread, so it waits until the text is delivered.
+                    let clock = Instant::now();
+                    this.remember(&text);
+                    // One line per dictation, timings only: the text can hold passwords.
+                    log::info!(
+                        "dictation: stop {}, start {}, {t}, {}: {pt}, total {}, then history {}",
+                        ms(stopped),
+                        ms(begun),
+                        if output == crate::settings::Output::Paste { "paste" } else { "copy" },
+                        ms(total),
+                        ms(clock.elapsed()),
+                    );
                     this.set_phase(Phase::Idle);
                     if err.is_some() {
                         this.emit_state(err);
@@ -246,7 +278,15 @@ impl Controller {
                         this.emit_state(Some("Copied. Allow Accessibility in Settings so Yapp can paste.".into()));
                     }
                 }
-                Ok(None) => this.set_phase(Phase::Idle),
+                Ok(None) => {
+                    log::info!(
+                        "dictation: no speech, stop {}, start {}, {t}, total {}",
+                        ms(stopped),
+                        ms(begun),
+                        ms(released.elapsed())
+                    );
+                    this.set_phase(Phase::Idle);
+                }
                 Err(e) => {
                     this.set_phase(Phase::Idle);
                     this.emit_state(Some(format!("Transcription failed: {e:#}")));
@@ -255,18 +295,14 @@ impl Controller {
         });
     }
 
-    fn transcribe(&self, samples: Vec<f32>, rate: u32) -> anyhow::Result<Option<String>> {
-        let audio16 = audio::resample(&samples, rate, SAMPLE_RATE);
-        let Some(speech) = audio::trim_silence(&audio16, SAMPLE_RATE, 200) else {
-            return Ok(None);
-        };
+    /// The engine, under its lock, loading it first if it is not loaded yet.
+    fn loaded_engine(&self) -> anyhow::Result<LoadedEngine<'_>> {
         let mut guard = self.engine.lock().unwrap();
         if guard.is_none() {
             *guard = Some(Engine::load(&models::model_dir(&data_dir(&self.app)))?);
             self.model.lock().unwrap().loaded = true;
         }
-        let text = guard.as_mut().unwrap().transcribe(&speech)?;
-        Ok(if text.trim().is_empty() { None } else { Some(text) })
+        Ok(LoadedEngine(guard))
     }
 
     /// Loads the engine in the background if the model is installed.
@@ -283,8 +319,15 @@ impl Controller {
             if guard.is_some() {
                 return;
             }
+            let clock = Instant::now();
             match Engine::load(&models::model_dir(&data_dir(&this.app))) {
-                Ok(engine) => {
+                Ok(mut engine) => {
+                    let loaded = clock.elapsed();
+                    let clock = Instant::now();
+                    if let Err(e) = engine.warm_up() {
+                        log::warn!("engine warm-up failed: {e:#}");
+                    }
+                    log::info!("engine: load {}, warm-up {}", ms(loaded), ms(clock.elapsed()));
                     *guard = Some(engine);
                     this.model.lock().unwrap().loaded = true;
                 }

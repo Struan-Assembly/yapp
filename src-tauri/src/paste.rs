@@ -1,7 +1,7 @@
 //! Puts text into the active app: copy to the clipboard, send the system paste
 //! shortcut, then restore what was on the clipboard before.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::AppHandle;
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -9,18 +9,56 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use crate::clipboard::{change_token, should_restore, Saved};
 use crate::settings::Output;
 
-pub fn deliver(app: &AppHandle, text: &str, output: Output) -> anyhow::Result<()> {
+/// Pause between writing the clipboard and sending the paste shortcut. On
+/// Windows, clipboard history and clipboard managers open the clipboard as soon
+/// as it changes, and a paste that arrives while they hold it can fail. macOS
+/// pasteboard writes are complete when the call returns and readers never lock
+/// it, so the paste goes out at once.
+#[cfg(windows)]
+const PASTE_WAIT: Duration = Duration::from_millis(60);
+#[cfg(not(windows))]
+const PASTE_WAIT: Duration = Duration::ZERO;
+
+/// How long each part of delivering the text took.
+#[derive(Default)]
+pub struct Timings {
+    /// Saving what was on the clipboard (Paste mode only).
+    pub save: Duration,
+    pub write: Duration,
+    /// Pause between writing the clipboard and sending the paste shortcut.
+    pub wait: Duration,
+    pub key: Duration,
+}
+
+impl std::fmt::Display for Timings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use yapp_core::pipeline::ms;
+        write!(f, "save {}, write {}, wait {}, key {}", ms(self.save), ms(self.write), ms(self.wait), ms(self.key))
+    }
+}
+
+pub fn deliver(app: &AppHandle, text: &str, output: Output, t: &mut Timings) -> anyhow::Result<()> {
     let clipboard = app.clipboard();
     match output {
         Output::Copy => {
+            let clock = Instant::now();
             clipboard.write_text(text)?;
+            t.write = clock.elapsed();
         }
         Output::Paste => {
+            let clock = Instant::now();
             let previous = Saved::capture();
+            t.save = clock.elapsed();
+            let clock = Instant::now();
             clipboard.write_text(text)?;
             let written = change_token();
-            std::thread::sleep(Duration::from_millis(60));
+            t.write = clock.elapsed();
+            let clock = Instant::now();
+            std::thread::sleep(PASTE_WAIT);
+            t.wait = clock.elapsed();
+            let clock = Instant::now();
             send_paste_shortcut()?;
+            t.key = clock.elapsed();
             // Give the target app time to read the clipboard before restoring.
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(800));
