@@ -1,0 +1,5 @@
+waitfor Transcribe
+click Transcribe
+waitfor Choose file
+wait 500
+shot mac-transcribe-empty

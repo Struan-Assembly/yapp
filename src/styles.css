@@ -1108,9 +1108,11 @@ select {
   align-items: center;
   text-align: center;
   gap: 4px;
-  padding: 36px 20px 30px;
-  box-shadow: inset 0 0 0 1px var(--surface-edge), var(--surface-shadow);
-  transition: background 0.12s, box-shadow 0.12s;
+  padding: 34.5px 18.5px 28.5px;
+  background: var(--well);
+  border: 1.5px dashed color-mix(in srgb, var(--teal-ink) 45%, transparent);
+  box-shadow: none;
+  transition: background 0.12s, border-color 0.12s;
 }
 
 .card.drop svg {
@@ -1124,7 +1126,8 @@ select {
 
 .card.drop.over {
   background: var(--teal-wash);
-  box-shadow: inset 0 0 0 1.5px var(--teal-ink);
+  border-style: solid;
+  border-color: var(--teal-ink);
 }
 
 .file-name {

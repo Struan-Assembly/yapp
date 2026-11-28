@@ -1,0 +1,4 @@
+waitfor Transcribe
+click Transcribe
+wait 800
+shot win-transcribe-page
