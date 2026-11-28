@@ -57,6 +57,11 @@ pub struct Timings {
     pub decode: Duration,
     pub cleanup: Duration,
     pub vocab: Duration,
+    /// Pieces of speech sent to the model, during the recording and after it.
+    pub chunks: usize,
+    /// Model time spent on finished speech while still recording, which the
+    /// user never waits for. Not part of [`Timings::total`].
+    pub background: Duration,
 }
 
 impl Timings {
@@ -77,10 +82,12 @@ impl fmt::Display for Timings {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "audio {:.2}s, loudest {:.0}dB, speech {:.2}s, resample {}, trim {}, engine {}, preprocess {}, encode {}, decode {}, cleanup {}, vocab {}",
+            "audio {:.2}s, loudest {:.0}dB, speech {:.2}s, chunks {}, background {}, resample {}, trim {}, engine {}, preprocess {}, encode {}, decode {}, cleanup {}, vocab {}",
             self.audio.as_secs_f32(),
             self.loudest_db,
             self.speech.as_secs_f32(),
+            self.chunks,
+            ms(self.background),
             ms(self.resample),
             ms(self.trim),
             ms(self.engine),
@@ -121,7 +128,27 @@ pub fn run_traced<E: DerefMut<Target = Engine>>(
     t: &mut Timings,
     trace: &mut Trace,
 ) -> Result<Option<String>> {
+    let transcribe = |speech: &[f32], t: &mut Timings| {
+        let clock = Instant::now();
+        let mut engine = engine()?;
+        t.engine = clock.elapsed();
+        engine.transcribe_timed(speech, t)
+    };
+    run_with(samples, rate, opts, transcribe, t, trace)
+}
+
+/// The whole recording through `transcribe` in one piece: what [`run_traced`]
+/// does, with the engine call left to the caller.
+pub(crate) fn run_with(
+    samples: &[f32],
+    rate: u32,
+    opts: &Options,
+    transcribe: impl FnOnce(&[f32], &mut Timings) -> Result<String>,
+    t: &mut Timings,
+    trace: &mut Trace,
+) -> Result<Option<String>> {
     t.audio = Duration::from_secs_f64(samples.len() as f64 / rate.max(1) as f64);
+    t.chunks = 0;
     let clock = Instant::now();
     let audio16 = audio::resample(samples, rate, SAMPLE_RATE);
     t.resample = clock.elapsed();
@@ -135,11 +162,8 @@ pub fn run_traced<E: DerefMut<Target = Engine>>(
     };
     t.speech = Duration::from_secs_f64(speech.len() as f64 / SAMPLE_RATE as f64);
 
-    let clock = Instant::now();
-    let mut engine = engine()?;
-    t.engine = clock.elapsed();
-    let text = engine.transcribe_timed(&speech, t)?;
-    drop(engine);
+    let text = transcribe(&speech, t)?;
+    t.chunks = 1;
     trace.speech = speech;
     trace.transcript = text.clone();
     trace.snippet = snippet::find(&text, opts.snippets).is_some();

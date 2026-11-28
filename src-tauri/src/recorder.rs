@@ -78,6 +78,8 @@ pub struct Recording {
 enum Command {
     Start(Option<String>, Sender<Result<()>>),
     Stop(Sender<Recording>),
+    /// The samples captured so far from this index on, and their rate.
+    Captured(usize, Sender<Option<(Vec<f32>, u32)>>),
     /// Keep the microphone open permanently (instant start) or not.
     KeepOpen(bool, Option<String>),
     /// Open the microphone for the level meter in Settings, or stop.
@@ -302,6 +304,14 @@ impl Recorder {
         rx.recv().unwrap_or(Recording { samples: Vec::new(), rate: 16_000, device: String::new() })
     }
 
+    /// What the current recording has captured from sample `from` on, with
+    /// its sample rate. None when nothing is being recorded.
+    pub fn captured(&self, from: usize) -> Option<(Vec<f32>, u32)> {
+        let (tx, rx) = channel();
+        self.tx.send(Command::Captured(from, tx)).ok()?;
+        rx.recv().ok().flatten()
+    }
+
     /// Keeps the microphone open permanently (instant start) or lets it
     /// close after the warm period.
     pub fn keep_open(&self, on: bool, device: Option<String>) {
@@ -375,6 +385,9 @@ impl Worker {
                 }
                 Ok(Command::Stop(reply)) => {
                     let _ = reply.send(self.stop());
+                }
+                Ok(Command::Captured(from, reply)) => {
+                    let _ = reply.send(self.captured(from));
                 }
                 Ok(Command::KeepOpen(on, device)) => self.set_keep_open(on, device),
                 Ok(Command::Monitor(on)) => self.set_monitor(on),
@@ -551,6 +564,15 @@ impl Worker {
             self.close_at = Some(Instant::now() + WARM_FOR);
         }
         rec
+    }
+
+    fn captured(&self, from: usize) -> Option<(Vec<f32>, u32)> {
+        let l = self.live.as_ref()?;
+        let b = l.shared.buffers.lock().ok()?;
+        if !b.capturing {
+            return None;
+        }
+        Some((b.samples.get(from..).unwrap_or(&[]).to_vec(), l.rate))
     }
 
     fn set_keep_open(&mut self, on: bool, device: Option<String>) {

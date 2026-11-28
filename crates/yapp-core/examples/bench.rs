@@ -5,18 +5,30 @@
 //! Prints the model load and warm-up, then the first run on the fresh engine
 //! (cold: the first dictation after launch) and the median of `runs` more
 //! (warm, default 5). Run it once per WAV so each gets its own cold run.
+//!
+//! `bench <model dir> <file.wav> [runs] whole|live` instead compares what the
+//! user waits for after release, on the first run after warm-up and `runs` - 1
+//! more: `whole` sends the whole recording to the model (the path before
+//! transcribing while recording), `live` feeds the WAV in one second at a
+//! time, as the app polls the recorder, transcribes the chunks that finish
+//! before "release", and times only the rest ([`yapp_core::live`]). This
+//! assumes the background keeps up with speech, which holds when a chunk takes
+//! less time to transcribe than it lasts; the background time is printed. Run
+//! each mode in its own process, so neither inherits the other's memory.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use yapp_core::pipeline::{self, ms, Options, Timings};
+use yapp_core::live::{self, Live};
+use yapp_core::pipeline::{self, ms, Options, Timings, Trace};
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        anyhow::bail!("usage: bench <model dir> <file.wav> [runs]");
+        anyhow::bail!("usage: bench <model dir> <file.wav> [runs] [whole|live]");
     }
     let runs: usize = args.get(3).map(|r| r.parse()).transpose()?.unwrap_or(5);
+    let mode = args.get(4).map(String::as_str);
     let (samples, rate) = yapp_core::wav::read_mono(args[2].as_ref())?;
 
     let clock = Instant::now();
@@ -41,6 +53,63 @@ fn main() -> anyhow::Result<()> {
         let text = pipeline::run(audio, rate, &opts, || Ok(engine.lock().unwrap()), &mut t)?;
         Ok((t, text))
     };
+
+    if let Some(mode) = mode {
+        for i in 0..runs.max(1) {
+            let cut = (run.get() * step).min(samples.len() / 2);
+            run.set(run.get() + 1);
+            let audio = &samples[..samples.len() - cut];
+            let (mut t, mut trace) = (Timings::default(), Trace::default());
+            let (text, after, before) = match mode {
+                "whole" => {
+                    let clock = Instant::now();
+                    let text = pipeline::run(audio, rate, &opts, || Ok(engine.lock().unwrap()), &mut t)?;
+                    (text, clock.elapsed(), Duration::ZERO)
+                }
+                "live" => {
+                    // Each chunk's raw text, to check the words at its edges.
+                    let pieces = std::cell::RefCell::new(Vec::new());
+                    let chunk = || {
+                        let mut f = live::on_engine(|| Ok(engine.lock().unwrap()));
+                        let pieces = &pieces;
+                        move |s: &[f32], t: &mut Timings| {
+                            let text = f(s, t)?;
+                            pieces.borrow_mut().push(text.clone());
+                            Ok(text)
+                        }
+                    };
+                    let mut l = Live::new(rate);
+                    let clock = Instant::now();
+                    for end in (0..=audio.len()).step_by(rate as usize).chain([audio.len()]) {
+                        while l.step(&audio[..end], chunk())? {}
+                    }
+                    let before = clock.elapsed();
+                    let clock = Instant::now();
+                    let text = l.finish(audio, &opts, chunk(), &mut t, &mut trace)?;
+                    let after = clock.elapsed();
+                    if i == 0 {
+                        for (n, p) in pieces.borrow().iter().enumerate() {
+                            println!("chunk {}: {p}", n + 1);
+                        }
+                    }
+                    (text, after, before)
+                }
+                other => anyhow::bail!("unknown mode {other}: use whole or live"),
+            };
+            if i == 0 {
+                println!("text: {}", text.unwrap_or_default());
+            }
+            println!(
+                "{mode} run {}: audio {:.2}s, after release {}, chunks {}, model work before release {}",
+                i + 1,
+                t.audio.as_secs_f32(),
+                ms(after),
+                t.chunks,
+                ms(before)
+            );
+        }
+        return Ok(());
+    }
 
     let (cold, text) = once()?;
     println!("text: {}", text.unwrap_or_default());
@@ -67,6 +136,8 @@ fn main() -> anyhow::Result<()> {
         decode: median(|t| t.decode),
         cleanup: median(|t| t.cleanup),
         vocab: median(|t| t.vocab),
+        chunks: warm[0].chunks,
+        background: Duration::ZERO,
     };
     println!("warm median of {runs}: {m}, total {}", ms(median(|t| t.total())));
     Ok(())

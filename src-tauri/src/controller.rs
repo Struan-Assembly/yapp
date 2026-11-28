@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use yapp_core::live::{self, Live};
 use yapp_core::pipeline::{self, ms, Timings, Trace};
 use yapp_core::Engine;
 
@@ -29,6 +30,16 @@ const TAIL: Duration = Duration::from_millis(250);
 /// When the microphone has heard nothing at speech level for this long at
 /// release, the user already finished and the tail is skipped.
 const QUIET_AT_RELEASE: Duration = Duration::from_millis(200);
+
+/// How often a recording is checked for a finished stretch of speech.
+const CHUNK_POLL: Duration = Duration::from_secs(1);
+
+/// The thread transcribing a recording's finished speech while it records.
+struct Background {
+    /// Dropping it stops the thread at once, even mid-wait.
+    stop: Sender<()>,
+    thread: std::thread::JoinHandle<Option<Live>>,
+}
 
 /// Work for the controller thread.
 enum Event {
@@ -113,6 +124,7 @@ pub struct Controller {
     started: Mutex<Option<Instant>>,
     recorder: Recorder,
     engine: Mutex<Option<Engine>>,
+    background: Mutex<Option<Background>>,
     model: Mutex<ModelStatus>,
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
     history: Mutex<History>,
@@ -137,6 +149,7 @@ impl Controller {
             started: Mutex::new(None),
             recorder: Recorder::new(),
             engine: Mutex::new(None),
+            background: Mutex::new(None),
             model: Mutex::new(ModelStatus {
                 installed,
                 loaded: false,
@@ -396,9 +409,57 @@ impl Controller {
         self.spawn_level_meter();
         // Warm the engine while the user talks.
         self.ensure_engine_async();
+        self.spawn_background();
+    }
+
+    /// Transcribes finished stretches of the recording while it goes on, so
+    /// release only waits for the last one. Nothing happens before the
+    /// recording is longer than one chunk.
+    fn spawn_background(self: &Arc<Self>) {
+        let (stop, stopped) = channel::<()>();
+        let this = self.clone();
+        let thread = std::thread::spawn(move || {
+            use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+            let first = Instant::now() + Duration::from_secs_f32(yapp_core::file::MAX_CHUNK_SECS);
+            let mut recorded: Vec<f32> = Vec::new();
+            let mut live: Option<Live> = None;
+            loop {
+                if stopped.recv_timeout(CHUNK_POLL) != Err(RecvTimeoutError::Timeout) {
+                    return live;
+                }
+                if Instant::now() < first {
+                    continue;
+                }
+                let Some((more, rate)) = this.recorder.captured(recorded.len()) else { continue };
+                let l = live.get_or_insert_with(|| Live::new(rate));
+                if l.rate() != rate {
+                    return live;
+                }
+                recorded.extend_from_slice(&more);
+                while stopped.try_recv() == Err(TryRecvError::Empty) {
+                    match l.step(&recorded, live::on_engine(|| this.loaded_engine())) {
+                        Ok(true) => {}
+                        Ok(false) => break,
+                        Err(e) => {
+                            // The chunk is transcribed again at release.
+                            log::warn!("dictation chunk failed: {e:#}");
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        *self.background.lock().unwrap() = Some(Background { stop, thread });
+    }
+
+    /// Stops the background transcription. A chunk in progress finishes on its
+    /// own thread and is dropped.
+    fn drop_background(&self) {
+        self.background.lock().unwrap().take();
     }
 
     fn cancel_recording(&self) {
+        self.drop_background();
         let _ = self.recorder.stop();
         self.set_phase(Phase::Idle);
     }
@@ -419,6 +480,7 @@ impl Controller {
         let released = Instant::now();
         let held = self.started.lock().unwrap().take().map(|t| t.elapsed()).unwrap_or_default();
         if self.settings.lock().unwrap().mode == Mode::Hold && held < MIN_HOLD {
+            self.drop_background();
             let _ = self.recorder.stop();
             self.set_phase(Phase::Idle);
             return;
@@ -426,12 +488,21 @@ impl Controller {
         self.set_phase(Phase::Transcribing);
         // The app in front now gets the paste.
         let app = apps::foreground();
+        let background = self.background.lock().unwrap().take();
         let this = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(tail);
             let recording = this.recorder.stop();
             // Release to here includes the tail.
             let stopped = released.elapsed();
+            // Waits for a chunk still being transcribed.
+            let live = background
+                .and_then(|b| {
+                    drop(b.stop);
+                    b.thread.join().ok().flatten()
+                })
+                .filter(|l| l.rate() == recording.rate)
+                .unwrap_or_else(|| Live::new(recording.rate));
             let (output, rules, snippets, remove_fillers, spoken_commands, style, save_clip) = {
                 let s = this.settings.lock().unwrap();
                 (
@@ -449,14 +520,15 @@ impl Controller {
             let begun = released.elapsed();
             let mut t = Timings::default();
             let mut trace = Trace::default();
-            let result = pipeline::run_traced(
+            let result = live.finish(
                 &recording.samples,
-                recording.rate,
                 &opts,
-                || this.loaded_engine(),
+                live::on_engine(|| this.loaded_engine()),
                 &mut t,
                 &mut trace,
             );
+            // Release to here: everything the user waited for before the text.
+            let transcribed = released.elapsed();
             if let (Some(a), Ok(Some(_))) = (&app, &result) {
                 if let Err(e) = apps::remember(&config_dir(&this.app), a) {
                     log::warn!("couldn't remember the app: {e:#}");
@@ -485,9 +557,10 @@ impl Controller {
                     this.remember(&text);
                     // One line per dictation, timings only: the text can hold passwords.
                     log::info!(
-                        "dictation: stop {}, start {}, {t}, {}: {pt}, total {}, then history {}",
+                        "dictation: stop {}, start {}, {t}, transcribed after release {}, {}: {pt}, total {}, then history {}",
                         ms(stopped),
                         ms(begun),
+                        ms(transcribed),
                         if output == crate::settings::Output::Paste { "paste" } else { "copy" },
                         ms(total),
                         ms(clock.elapsed()),

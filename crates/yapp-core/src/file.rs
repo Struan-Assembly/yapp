@@ -212,11 +212,7 @@ pub fn group(chunks: &[ChunkText]) -> Vec<Paragraph> {
         if !text.is_empty() {
             match out.last_mut() {
                 Some(p) if !break_next && in_current < PARAGRAPH_CHUNKS => {
-                    if p.text.ends_with('.') && !p.text.ends_with("..") && starts_lowercase(text) {
-                        p.text.pop();
-                    }
-                    p.text.push(' ');
-                    p.text.push_str(text);
+                    append(&mut p.text, text);
                     in_current += 1;
                 }
                 _ => {
@@ -233,6 +229,23 @@ pub fn group(chunks: &[ChunkText]) -> Vec<Paragraph> {
         }
     }
     out
+}
+
+/// Adds the next chunk's text after `joined`. The model ends every chunk as if
+/// it ended a sentence; when the next chunk starts with a small letter the
+/// sentence went on, so that full stop is dropped.
+pub fn append(joined: &mut String, next: &str) {
+    let next = next.trim();
+    if next.is_empty() {
+        return;
+    }
+    if joined.ends_with('.') && !joined.ends_with("..") && starts_lowercase(next) {
+        joined.pop();
+    }
+    if !joined.is_empty() {
+        joined.push(' ');
+    }
+    joined.push_str(next);
 }
 
 fn starts_lowercase(text: &str) -> bool {
