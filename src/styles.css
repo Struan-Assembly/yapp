@@ -1705,9 +1705,11 @@ body.overlay {
 
 .sample {
   flex: none;
-  width: 10em;
-  padding-left: 10px;
-  border-left: 2px solid color-mix(in srgb, var(--ink-2) 30%, transparent);
+  width: 13em;
+  margin-left: 12px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--well);
   color: var(--ink-2);
   font-size: var(--fs-small);
   font-style: italic;
