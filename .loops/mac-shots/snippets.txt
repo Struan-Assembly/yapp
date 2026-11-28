@@ -1,0 +1,25 @@
+# Snippets page: empty, one snippet being added, then two saved. Start with --seed-history.
+waitfor Get started
+click Snippets
+waitfor Paste this
+wait 500
+shot mac-snippets-empty
+click When you say
+keys my address
+key tab
+keys 12 High Street
+key return
+keys Leeds LS1 1AA
+wait 300
+shot mac-snippets-adding
+click Add
+wait 500
+click When you say
+keys sign off
+key tab
+keys Kind regards,
+key return
+keys Chris
+click Add
+wait 500
+shot mac-snippets-list

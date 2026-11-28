@@ -19,6 +19,7 @@ import {
   type Phase,
   type Problem,
   type Settings,
+  type Snippet,
   type Style,
   type VocabRule,
 } from "./api";
@@ -30,11 +31,12 @@ function formatMB(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
-type Page = "home" | "vocabulary" | "styles" | "transcribe" | "settings" | "lab";
+type Page = "home" | "vocabulary" | "snippets" | "styles" | "transcribe" | "settings" | "lab";
 
 const TITLES: Record<Page, string> = {
   home: "Home",
   vocabulary: "Vocabulary",
+  snippets: "Snippets",
   styles: "Styles",
   transcribe: "Transcribe",
   settings: "Settings",
@@ -43,6 +45,7 @@ const TITLES: Record<Page, string> = {
 
 const BLURBS: Partial<Record<Page, string>> = {
   vocabulary: "Names and words Yapp keeps getting wrong. Each one is fixed every time you dictate.",
+  snippets: "Say only the cue and Yapp pastes the saved text, just as you typed it. Said inside a longer sentence, a cue is typed as ordinary words.",
   styles: "Yapp shapes what you say to fit the app you're typing into.",
   transcribe: "Turn a recording into text, with a timestamp for each paragraph. It never leaves this computer.",
   lab: "Every dictation, kept with what Yapp wrote. Type what you really said to score it.",
@@ -77,6 +80,22 @@ const PAGES: { id: Page; label: string; icon: JSX.Element }[] = [
           strokeLinejoin="round"
         />
         <path d="M7.5 7h5M7.5 10h3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "snippets",
+    label: "Snippets",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+        <path
+          d="M4.5 4h11A1.5 1.5 0 0 1 17 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5v-9A1.5 1.5 0 0 1 4.5 4z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+        <path d="M6.5 8h7M6.5 11.5h4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
       </svg>
     ),
   },
@@ -330,6 +349,10 @@ export function App() {
 
             {page === "vocabulary" && (
               <Vocabulary rules={settings.vocabulary} onChange={(vocabulary) => save({ vocabulary })} />
+            )}
+
+            {page === "snippets" && (
+              <Snippets rows={settings.snippets} onChange={(snippets) => save({ snippets })} />
             )}
 
             {page === "styles" && <Styles settings={settings} save={save} />}
@@ -995,6 +1018,120 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
           </ul>
         )}
         {rules.length > 0 && <p className="list-note">Click a word to change it.</p>}
+      </section>
+    </>
+  );
+}
+
+/** Cues that paste saved text. Edits are kept here while typing and saved
+ * when a field loses focus. Cues are unique ignoring case. */
+function Snippets(props: { rows: Snippet[]; onChange: (rows: Snippet[]) => void }) {
+  const [rows, setRows] = useState(props.rows);
+  const [draft, setDraft] = useState<Snippet>({ cue: "", text: "" });
+  const cueField = useRef<HTMLInputElement>(null);
+
+  useEffect(() => setRows(props.rows), [props.rows]);
+
+  const commit = (next: Snippet[]) => {
+    const kept = next.filter((r) => r.cue.trim() || r.text.trim());
+    setRows(kept);
+    if (JSON.stringify(kept) !== JSON.stringify(props.rows)) props.onChange(kept);
+  };
+  const edit = (i: number, patch: Partial<Snippet>) =>
+    setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const taken = (cue: string, except = -1) =>
+    cue.trim() !== "" && rows.some((r, j) => j !== except && r.cue.trim().toLowerCase() === cue.trim().toLowerCase());
+  const duplicate = taken(draft.cue);
+  const ready = draft.cue.trim() !== "" && draft.text.trim() !== "" && !duplicate;
+  const add = () => {
+    if (!ready) return;
+    commit([{ cue: draft.cue.trim(), text: draft.text }, ...rows]);
+    setDraft({ cue: "", text: "" });
+    cueField.current?.focus();
+  };
+  // An edited cue that clashes with another goes back to what was saved.
+  const commitEdit = (i: number) => {
+    const back = props.rows[i];
+    commit(taken(rows[i].cue, i) && back ? rows.map((r, j) => (j === i ? { ...r, cue: back.cue } : r)) : rows);
+  };
+
+  return (
+    <>
+      <section className="composer snip-composer" aria-label="Add a snippet">
+        <label className="composer-field">
+          <span>When you say</span>
+          <input
+            ref={cueField}
+            className="field"
+            placeholder="my address"
+            spellCheck={false}
+            value={draft.cue}
+            onChange={(e) => setDraft({ ...draft, cue: e.target.value })}
+          />
+        </label>
+        <label className="composer-field">
+          <span>Paste this</span>
+          <textarea
+            className="field snip-text"
+            placeholder={"12 High Street\nLeeds"}
+            rows={3}
+            value={draft.text}
+            onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+          />
+        </label>
+        <div className="snip-actions">
+          {duplicate && <span className="snip-warn">You already have a snippet with that cue.</span>}
+          <button className="btn primary" disabled={!ready} onClick={add}>
+            Add
+          </button>
+        </div>
+      </section>
+
+      <section className="group">
+        {rows.length > 0 && (
+          <div className="group-head">
+            <h2>{rows.length === 1 ? "1 snippet" : `${rows.length} snippets`}</h2>
+          </div>
+        )}
+        {rows.length === 0 ? (
+          <div className="card empty">
+            <p>No snippets yet. Add a cue above, then say only that phrase to paste its text.</p>
+          </div>
+        ) : (
+          <ul className="card vocab-list">
+            {rows.map((r, i) => (
+              <li className="vocab snip" key={i}>
+                <input
+                  className="quiet snip-cue"
+                  aria-label="When you say"
+                  spellCheck={false}
+                  value={r.cue}
+                  onChange={(e) => edit(i, { cue: e.target.value })}
+                  onBlur={() => commitEdit(i)}
+                />
+                <textarea
+                  className="quiet snip-body"
+                  aria-label="Paste this"
+                  rows={Math.min(5, Math.max(1, r.text.split("\n").length))}
+                  value={r.text}
+                  onChange={(e) => edit(i, { text: e.target.value })}
+                  onBlur={() => commitEdit(i)}
+                />
+                <button
+                  className="remove"
+                  aria-label={`Remove ${r.cue || "snippet"}`}
+                  title="Remove"
+                  onClick={() => commit(rows.filter((_, j) => j !== i))}
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                    <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {rows.length > 0 && <p className="list-note">Click a cue or its text to change it.</p>}
       </section>
     </>
   );

@@ -1,5 +1,5 @@
 //! Yapp's speech engine and audio processing. No UI or OS dependencies, so it
-//! builds and tests on any platform.
+//! builds and tests on any platform. Snippets (`snippet`) and vocabulary (`vocab`) are the user's own text rules.
 
 pub mod audio;
 pub mod cleanup;
@@ -9,6 +9,7 @@ pub mod file;
 pub mod lab;
 pub mod pipeline;
 pub mod score;
+pub mod snippet;
 pub mod style;
 pub mod vocab;
 pub mod wav;

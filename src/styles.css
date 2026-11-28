@@ -912,6 +912,54 @@ select {
   color: var(--ink);
 }
 
+.snip-composer {
+  grid-template-columns: 1fr;
+}
+
+.snip-text {
+  resize: vertical;
+}
+
+.snip-text,
+.quiet.snip-body {
+  height: auto;
+  padding: 6px 10px;
+  line-height: 1.4;
+}
+
+.quiet.snip-body {
+  resize: none;
+}
+
+.snip-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.snip-actions .btn {
+  width: auto;
+  min-width: 80px;
+}
+
+.snip-warn {
+  color: var(--coral-ink, var(--muted));
+  font-size: var(--fs-small);
+}
+
+.vocab.snip {
+  grid-template-columns: minmax(120px, 0.4fr) 1fr 26px;
+  align-items: start;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.quiet.snip-cue {
+  font-weight: var(--fw-strong);
+  margin-top: 0;
+}
+
 .list-note {
   margin: 10px 4px 0;
   color: var(--faint);

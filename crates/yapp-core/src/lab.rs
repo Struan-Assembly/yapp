@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn saves_and_lists_clips_newest_first() {
         let root = std::env::temp_dir().join(format!("yapp-lab-{}", std::process::id()));
-        let trace = Trace { speech: vec![0.1; 1600], transcript: "hi".into() };
+        let trace = Trace { speech: vec![0.1; 1600], transcript: "hi".into(), ..Default::default() };
         for at in [1_000, 3_000, 2_000] {
             let info = ClipInfo { at, output: Some("Hi.".into()), ..Default::default() };
             save_new(&root, &info, &[0.0; 800], 8_000, &trace).unwrap();

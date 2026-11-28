@@ -432,18 +432,19 @@ impl Controller {
             let recording = this.recorder.stop();
             // Release to here includes the tail.
             let stopped = released.elapsed();
-            let (output, rules, remove_fillers, spoken_commands, style, save_clip) = {
+            let (output, rules, snippets, remove_fillers, spoken_commands, style, save_clip) = {
                 let s = this.settings.lock().unwrap();
                 (
                     s.output,
                     s.vocabulary.iter().map(Into::into).collect::<Vec<_>>(),
+                    s.snippets.iter().map(Into::into).collect::<Vec<_>>(),
                     s.remove_fillers,
                     s.spoken_commands,
                     s.style_for(app.as_ref().map(|a| a.id.as_str())),
                     s.save_recordings,
                 )
             };
-            let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules, style };
+            let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules, snippets: &snippets, style };
             // Release to here: the tail, stopping the recorder, the phase change and the thread start.
             let begun = released.elapsed();
             let mut t = Timings::default();
@@ -464,7 +465,8 @@ impl Controller {
             if save_clip {
                 if let Ok(out) = &result {
                     let clip = ClipParts { recording: &recording, trace: &trace, t: &t, app: app.as_ref(), style };
-                    this.save_clip(clip, out.as_deref());
+                    // A snippet's text is personal and lives only in settings.json.
+                    this.save_clip(clip, if trace.snippet { None } else { out.as_deref() });
                 }
             }
             match result {
@@ -547,12 +549,18 @@ impl Controller {
         let data = data_dir(&self.app);
         let (rules, remove_fillers, spoken_commands) = {
             let s = self.settings.lock().unwrap();
-            (s.vocabulary.iter().map(Into::into).collect::<Vec<_>>(), s.remove_fillers, s.spoken_commands)
+            (
+                s.vocabulary.iter().map(Into::into).collect::<Vec<_>>(),
+                s.remove_fillers,
+                s.spoken_commands,
+            )
         };
         let mut out = Vec::new();
         for clip in lab::list(&data) {
             let Some(expected) = clip.info.expected.clone() else { continue };
-            let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules, style: clip.info.style };
+            // Snippets are left out: the lab scores what the model heard, and
+            // a snippet's text must not reach the clip list.
+            let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules, snippets: &[], style: clip.info.style };
             let (output, _) = yapp_core::lab::rerun(&lab::dir(&data, &clip.id)?, &opts, || self.loaded_engine())?;
             let (errors, words) = yapp_core::score::errors(&expected, output.as_deref().unwrap_or(""));
             out.push(lab::Rerun { id: clip.id, output, errors, words });

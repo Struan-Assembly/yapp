@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 
 use crate::style::{self, Style};
-use crate::{audio, cleanup, vocab, Engine, SAMPLE_RATE};
+use crate::{audio, cleanup, snippet, vocab, Engine, SAMPLE_RATE};
 
 /// Least speech, in milliseconds, that counts as a dictation.
 const MIN_SPEECH_MS: u32 = 200;
@@ -20,6 +20,8 @@ pub struct Options<'a> {
     pub remove_fillers: bool,
     pub spoken_commands: bool,
     pub rules: &'a [vocab::Rule],
+    /// Saying only a snippet's cue pastes its text, unchanged.
+    pub snippets: &'a [snippet::Snippet],
     /// How to shape the text for the app it goes into. None leaves it as transcribed.
     pub style: Option<Style>,
 }
@@ -33,6 +35,8 @@ pub struct Trace {
     pub speech: Vec<f32>,
     /// What the model wrote, before cleanup, style and vocabulary.
     pub transcript: String,
+    /// The output is a snippet's saved text, which must not be kept on disk.
+    pub snippet: bool,
 }
 
 /// How long each stage took. Never holds transcript text.
@@ -138,12 +142,24 @@ pub fn run_traced<E: DerefMut<Target = Engine>>(
     drop(engine);
     trace.speech = speech;
     trace.transcript = text.clone();
+    trace.snippet = snippet::find(&text, opts.snippets).is_some();
+    Ok(shape(&text, opts, t))
+}
+
+/// Turns the model's transcript into the text to paste: a snippet when the
+/// whole dictation is its cue, otherwise cleanup, style and vocabulary.
+/// `None` when nothing is left.
+pub fn shape(transcript: &str, opts: &Options, t: &mut Timings) -> Option<String> {
+    // Matched on the raw transcript; the saved text skips everything below.
+    if let Some(saved) = snippet::find(transcript, opts.snippets) {
+        return Some(saved.to_string());
+    }
 
     let clock = Instant::now();
-    let text = cleanup::clean(&text, opts.remove_fillers, opts.spoken_commands);
+    let text = cleanup::clean(transcript, opts.remove_fillers, opts.spoken_commands);
     t.cleanup = clock.elapsed();
     if text.trim().is_empty() {
-        return Ok(None);
+        return None;
     }
     // Style comes before vocabulary, so a name written with capitals is
     // never lowercased by the plain style.
@@ -154,5 +170,28 @@ pub fn run_traced<E: DerefMut<Target = Engine>>(
     let clock = Instant::now();
     let text = vocab::apply_with(&text, opts.rules, opts.style != Some(Style::Plain));
     t.vocab = clock.elapsed();
-    Ok(Some(text))
+    Some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(said: &str, style: Option<Style>) -> Option<String> {
+        let snippets = [snippet::Snippet { cue: "my address".into(), text: "12 high st,\nLeeds".into() }];
+        let rules = [vocab::Rule { heard: "leeds".into(), written: "LEEDS".into() }];
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &snippets, style };
+        shape(said, &opts, &mut Timings::default())
+    }
+
+    #[test]
+    fn plain_style_leaves_snippet_text_unchanged() {
+        assert_eq!(run("Um, my address.", Some(Style::Plain)).as_deref(), Some("12 high st,\nLeeds"));
+        assert_eq!(run("my address", Some(Style::Sentences)).as_deref(), Some("12 high st,\nLeeds"));
+    }
+
+    #[test]
+    fn cue_in_longer_dictation_is_pasted_as_dictation() {
+        assert_eq!(run("Send it to my address.", None).as_deref(), Some("Send it to my address."));
+    }
 }

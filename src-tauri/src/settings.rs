@@ -40,6 +40,8 @@ pub struct Settings {
     pub start_sound: bool,
     /// Replacements applied to every transcript before it is delivered.
     pub vocabulary: Vec<VocabRule>,
+    /// Saying only a cue pastes its text. Never logged.
+    pub snippets: Vec<SnippetRow>,
     /// Keep recent dictations in memory so they can be copied again.
     pub keep_history: bool,
     /// Drop um, uh and er from the transcript.
@@ -88,6 +90,19 @@ impl From<&VocabRule> for yapp_core::vocab::Rule {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SnippetRow {
+    pub cue: String,
+    pub text: String,
+}
+
+impl From<&SnippetRow> for yapp_core::snippet::Snippet {
+    fn from(r: &SnippetRow) -> Self {
+        Self { cue: r.cue.clone(), text: r.text.clone() }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -100,6 +115,7 @@ impl Default for Settings {
             instant_start: false,
             start_sound: false,
             vocabulary: Vec::new(),
+            snippets: Vec::new(),
             keep_history: true,
             remove_fillers: true,
             spoken_commands: true,
@@ -151,7 +167,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(s.shortcut, ["F5"]);
         assert_eq!(s.mode, Mode::Toggle);
-        assert!(s.vocabulary.is_empty());
+        assert!(s.vocabulary.is_empty() && s.snippets.is_empty());
         assert!(s.remove_fillers && s.spoken_commands);
         assert!(s.match_app_style && !s.save_recordings);
     }

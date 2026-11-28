@@ -19,6 +19,7 @@ export interface Settings {
   instantStart: boolean;
   startSound: boolean;
   vocabulary: VocabRule[];
+  snippets: Snippet[];
   keepHistory: boolean;
   removeFillers: boolean;
   spokenCommands: boolean;
@@ -80,6 +81,12 @@ export interface HistoryEntry {
 export interface VocabRule {
   heard: string;
   written: string;
+}
+
+/** Saying only `cue` pastes `text` exactly as typed. */
+export interface Snippet {
+  cue: string;
+  text: string;
 }
 
 export interface ModelStatus {

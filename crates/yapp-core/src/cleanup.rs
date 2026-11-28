@@ -49,7 +49,7 @@ enum Item {
 }
 
 /// Whether `w` is a filler: um, uh, er, erm, ah, hmm, mm, with any repeated letters.
-fn is_filler(w: &str) -> bool {
+pub(crate) fn is_filler(w: &str) -> bool {
     let mut runs: Vec<char> = w.chars().collect();
     runs.dedup();
     let runs: String = runs.into_iter().collect();
