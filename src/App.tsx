@@ -948,7 +948,7 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
           <input
             ref={heardField}
             className="field"
-            placeholder="jason"
+            placeholder="e.g. jason"
             spellCheck={false}
             value={draft.heard}
             onChange={(e) => setDraft({ ...draft, heard: e.target.value })}
@@ -960,7 +960,7 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
           <span>Write it as</span>
           <input
             className="field"
-            placeholder="Jayson"
+            placeholder="e.g. Jayson"
             spellCheck={false}
             value={draft.written}
             onChange={(e) => setDraft({ ...draft, written: e.target.value })}
@@ -1063,7 +1063,7 @@ function Snippets(props: { rows: Snippet[]; onChange: (rows: Snippet[]) => void 
           <input
             ref={cueField}
             className="field"
-            placeholder="my address"
+            placeholder="e.g. my address"
             spellCheck={false}
             value={draft.cue}
             onChange={(e) => setDraft({ ...draft, cue: e.target.value })}
@@ -1073,7 +1073,7 @@ function Snippets(props: { rows: Snippet[]; onChange: (rows: Snippet[]) => void 
           <span>Paste this</span>
           <textarea
             className="field snip-text"
-            placeholder={"12 High Street\nLeeds"}
+            placeholder="e.g. 12 High Street, Leeds"
             rows={3}
             value={draft.text}
             onChange={(e) => setDraft({ ...draft, text: e.target.value })}

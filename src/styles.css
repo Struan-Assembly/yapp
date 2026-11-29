@@ -27,6 +27,7 @@
   --ink-2: #2e4246;
   --muted: #56676b;
   --faint: #7b898c;
+  --placeholder: #8a9699;
 
   /* Brand: teal tile #13505a to #0a2b32, cream #f7f3ea, coral cursor. */
   --teal: #13505a;
@@ -88,6 +89,7 @@
     --ink-2: #d2d5d1;
     --muted: #a2adaf;
     --faint: #7c888b;
+    --placeholder: #7c888b;
 
     --teal-ink: #8fd3c7;
     --teal-wash: rgba(143, 211, 199, 0.12);
@@ -823,7 +825,7 @@ select {
 }
 
 .field::placeholder {
-  color: var(--faint);
+  color: var(--placeholder);
 }
 
 .vocab-list {
