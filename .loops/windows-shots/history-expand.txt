@@ -1,0 +1,13 @@
+# A long Recent entry on Home opens and closes; short rows have no control.
+# Start the debug build with --seed-history.
+waitfor Show more
+wait 1500
+shot win-history-collapsed
+click Show more
+waitfor Show less
+wait 500
+shot win-history-expanded
+click Show less
+waitfor Show more
+wait 500
+shot win-history-collapsed-again

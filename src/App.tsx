@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   api,
   onFileDrag,
@@ -1163,6 +1163,37 @@ function dayLabel(at: number, now: number): string {
   return new Date(at).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
 }
 
+/** A dictation clamped to three lines, with a toggle only when that cuts text. */
+function EntryText({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  // An open entry has no clamp to measure, so the last answer stands until it closes.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const measure = () => setClipped(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [text, open]);
+
+  return (
+    <div className="entry">
+      <div ref={ref} className={`entry-text ${open ? "open" : ""}`}>
+        {text}
+      </div>
+      {clipped && (
+        <button className="link more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Show less" : "Show more"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Recent dictations of this session, grouped by day, to copy or delete one. */
 function History(props: {
   entries: HistoryEntry[];
@@ -1231,7 +1262,7 @@ function History(props: {
               {d.entries.map((e) => (
                 <li className="history" key={e.at}>
                   <time dateTime={new Date(e.at).toISOString()}>{clock(e.at)}</time>
-                  <div className="entry">{e.text}</div>
+                  <EntryText text={e.text} />
                   <button
                     className={`copy ${copied === e.at ? "done" : ""}`}
                     aria-label="Copy"

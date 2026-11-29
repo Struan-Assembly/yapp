@@ -1060,6 +1060,9 @@ select {
 .entry {
   flex: 1;
   min-width: 0;
+}
+
+.entry-text {
   color: var(--ink);
   line-height: 1.45;
   display: -webkit-box;
@@ -1069,6 +1072,15 @@ select {
   overflow-wrap: anywhere;
   user-select: text;
   cursor: text;
+}
+
+.entry-text.open {
+  display: block;
+}
+
+/* Pulled left by its padding so the label lines up with the text. */
+.entry .more {
+  margin: 4px 0 0 -4px;
 }
 
 .copy {
