@@ -57,10 +57,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: [self-hosted, macOS, ARM64]
             args: --target aarch64-apple-darwin
             target: aarch64-apple-darwin
-          - os: windows-latest
+          - os: [self-hosted, Windows, X64]
             args: ""
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
@@ -72,11 +72,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      # The self-hosted runners keep their build between runs.
       - uses: swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: ". -> target"
           # A cache saved on a tag is never seen by the next release, so
-          # saving it only cost minutes. cache.yml saves one on main.
+          # saving it only cost minutes.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: bun install --frozen-lockfile
       - run: cargo test -p yapp-core --lib
