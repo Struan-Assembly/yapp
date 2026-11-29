@@ -195,6 +195,18 @@ pub fn shape(transcript: &str, opts: &Options, t: &mut Timings, action: &mut Opt
         return Some(saved.to_string());
     }
 
+    // The model reads the transcript as the recognizer wrote it, fillers and
+    // all, as it was trained; the filler and command rules run after it.
+    // Spoken commands are protected from it. On any failure the transcript
+    // stays as is.
+    let clock = Instant::now();
+    let tidied = match opts.tidy.and_then(|m| m.lock().ok()) {
+        Some(mut tidy) => tidy.run(transcript).ok(),
+        None => None,
+    };
+    let transcript = tidied.as_deref().unwrap_or(transcript);
+    t.tidy = clock.elapsed();
+
     let clock = Instant::now();
     let (text, key) = cleanup::clean_with_action(transcript, opts.remove_fillers, opts.spoken_commands);
     *action = key;
@@ -202,14 +214,6 @@ pub fn shape(transcript: &str, opts: &Options, t: &mut Timings, action: &mut Opt
     if text.trim().is_empty() {
         return None;
     }
-    // After the filler and command rules, so line breaks are already in
-    // place; the model tidies each line. On any failure the text stays as is.
-    let clock = Instant::now();
-    let text = match opts.tidy.and_then(|m| m.lock().ok()) {
-        Some(mut tidy) => tidy.run(&text).unwrap_or(text),
-        None => text,
-    };
-    t.tidy = clock.elapsed();
     // Style comes before vocabulary, so a name written with capitals is
     // never lowercased by the plain style.
     let text = match opts.style {

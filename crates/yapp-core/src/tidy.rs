@@ -117,6 +117,10 @@ fn lower_first(w: &str) -> String {
     c.next().map_or_else(String::new, |f| f.to_lowercase().chain(c).collect())
 }
 
+/// The spoken commands of [`crate::cleanup`], never deleted.
+const COMMANDS: [(&str, &str); 5] =
+    [("new", "line"), ("new", "paragraph"), ("scratch", "that"), ("press", "enter"), ("press", "tab")];
+
 const FILLERS: [&str; 9] = ["um", "uh", "er", "erm", "hmm", "ah", "mm", "like", "so"];
 
 /// Puts back deletions the transcript gives no sign of. A speech recognizer
@@ -128,6 +132,17 @@ const FILLERS: [&str; 9] = ["um", "uh", "er", "erm", "hmm", "ah", "mm", "like", 
 /// can do for your country".
 pub fn guard(words: &[&str], labels: &mut [Label]) {
     let core = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
+    // Spoken commands are for the command rules that run after the model,
+    // which must see them whole.
+    for i in 0..words.len().saturating_sub(1) {
+        if COMMANDS.contains(&(core(words[i]).as_str(), core(words[i + 1]).as_str())) {
+            for l in &mut labels[i..i + 2] {
+                if *l == Label::Delete {
+                    *l = Label::Keep { punct: Punct::Keep, case: Case::Keep };
+                }
+            }
+        }
+    }
     let mut i = 0;
     while i < labels.len() {
         if labels[i] != Label::Delete {
@@ -364,6 +379,15 @@ mod tests {
         let mut labels = [d, K, K];
         guard(&words, &mut labels);
         assert_eq!(labels, [d, K, K]);
+    }
+
+    #[test]
+    fn guard_never_deletes_a_spoken_command() {
+        let d = Label::Delete;
+        let words = ["Call", "Sam.", "Scratch", "that.", "Call", "Jo."];
+        let mut labels = [K, K, d, d, K, K];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [K, K, K, K, K, K]);
     }
 
     #[test]
