@@ -356,6 +356,24 @@ pub fn download_from(
 mod tests {
     use super::*;
 
+    /// Downloads the published tidy model through the same code the app uses
+    /// and checks it counts as installed. Uses the network, so it runs only
+    /// when asked: `cargo test -p yapp --lib -- --ignored tidy_model_downloads`.
+    #[test]
+    #[ignore]
+    fn tidy_model_downloads_from_hugging_face() {
+        let data = std::env::temp_dir().join(format!("yapp-tidy-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let done = std::sync::Mutex::new(0u64);
+        download_from(TIDY_URL, &TIDY_FILES, &tidy_dir(&data), Arc::new(AtomicBool::new(false)), IDLE_TIMEOUT, |d, _| {
+            *done.lock().unwrap() = d
+        })
+        .expect("download");
+        assert!(tidy_installed(&data));
+        assert_eq!(*done.lock().unwrap(), tidy_size());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
     #[test]
     fn resumes_a_shorter_part_and_restarts_otherwise() {
         assert_eq!(resume_offset(3_000_000, 652_183_999), 3_000_000);
