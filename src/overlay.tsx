@@ -8,22 +8,25 @@ const BAR_WEIGHTS = [0.55, 0.85, 1, 0.75, 0.5];
 function Overlay() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [enabled, setEnabled] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [reason, setReason] = useState<string | null>(null);
+  /** What the pill says after a dictation: a failure, or a plain notice. */
+  const [message, setMessage] = useState<{ kind: "error" | "notice"; text: string } | null>(null);
   const [level, setLevel] = useState(0);
-  const errorTimer = useRef<number>();
+  const messageTimer = useRef<number>();
 
   useEffect(() => {
     const unState = onState((s) => {
       setPhase(s.phase);
       setEnabled(s.showOverlay);
-      if (s.error && s.phase === "idle") {
-        setError(s.error);
-        setReason(s.problem);
-        window.clearTimeout(errorTimer.current);
-        errorTimer.current = window.setTimeout(() => setError(null), 3500);
+      if ((s.error || s.notice) && s.phase === "idle") {
+        setMessage(
+          s.error
+            ? { kind: "error", text: s.problem ?? "Problem. Open Yapp for details" }
+            : { kind: "notice", text: s.notice! },
+        );
+        window.clearTimeout(messageTimer.current);
+        messageTimer.current = window.setTimeout(() => setMessage(null), 3500);
       } else if (s.phase !== "idle") {
-        setError(null);
+        setMessage(null);
       }
     });
     const unLevel = onLevel((l) => setLevel((prev) => prev * 0.4 + l * 0.6));
@@ -33,8 +36,8 @@ function Overlay() {
     };
   }, []);
 
-  const visible = enabled && (phase !== "idle" || error !== null);
-  const kind = error && phase === "idle" ? "error" : phase;
+  const visible = enabled && (phase !== "idle" || message !== null);
+  const kind = message && phase === "idle" ? message.kind : phase;
 
   return (
     <div className="pill-wrap">
@@ -64,7 +67,7 @@ function Overlay() {
             <span>Transcribing</span>
           </>
         )}
-        {kind === "error" && <span>{reason ?? "Problem. Open Yapp for details"}</span>}
+        {(kind === "error" || kind === "notice") && <span>{message?.text}</span>}
       </div>
     </div>
   );

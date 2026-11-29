@@ -101,6 +101,8 @@ pub enum Phase {
 pub struct StatePayload {
     pub phase: Phase,
     pub error: Option<String>,
+    /// A message for the overlay when nothing failed.
+    pub notice: Option<String>,
     pub show_overlay: bool,
     /// What is stopping dictation right now, when something is.
     pub problem: Option<String>,
@@ -782,7 +784,8 @@ impl Controller {
 
     /// Shows a message on the overlay that is not a failure of the app.
     fn emit_notice(&self, text: &str) {
-        self.emit_state_because(Some(text.to_string()), Some(text.to_string()));
+        log::info!("{text}");
+        self.send_state(None, Some(text.to_string()), None);
     }
 
     /// `reason` is the short sentence for the overlay when the failure has a
@@ -791,9 +794,14 @@ impl Controller {
         if let Some(e) = &error {
             log::warn!("{e}");
         }
+        self.send_state(error, None, reason);
+    }
+
+    fn send_state(&self, error: Option<String>, notice: Option<String>, reason: Option<String>) {
         let payload = StatePayload {
             phase: self.phase(),
             error,
+            notice,
             show_overlay: self.settings.lock().unwrap().show_overlay,
             problem: reason,
         };

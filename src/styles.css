@@ -1647,6 +1647,11 @@ body.overlay {
   color: var(--pill-error-ink);
 }
 
+/* Nothing failed: the plain card, with a teal cursor instead of the coral one. */
+.pill.notice .caret {
+  background: var(--teal-ink);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

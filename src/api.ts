@@ -101,6 +101,8 @@ export interface ModelStatus {
 export interface StatePayload {
   phase: Phase;
   error: string | null;
+  /** A message for the overlay when nothing failed. */
+  notice: string | null;
   showOverlay: boolean;
   /** The plain reason a failed start has, when it is known. */
   problem: string | null;
