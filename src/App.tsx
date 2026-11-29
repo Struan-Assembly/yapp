@@ -1203,6 +1203,26 @@ function History(props: {
 }) {
   const [now, setNow] = useState(Date.now());
   const [copied, setCopied] = useState<number | null>(null);
+  const [askClear, setAskClear] = useState(false);
+  const clearLink = useRef<HTMLButtonElement>(null);
+
+  const keepAll = () => {
+    setAskClear(false);
+    clearLink.current?.focus();
+  };
+
+  // A list that empties on its own takes the question with it.
+  useEffect(() => {
+    if (!props.keep || props.entries.length === 0) setAskClear(false);
+  }, [props.keep, props.entries.length]);
+  useEffect(() => {
+    if (!askClear) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") keepAll();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [askClear]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60_000);
@@ -1253,11 +1273,35 @@ function History(props: {
             <div className="group-head">
               <h2>{d.label}</h2>
               {i === 0 && (
-                <button className="link" onClick={() => api.clearHistory()}>
+                <button ref={clearLink} className="link" onClick={() => setAskClear(true)}>
                   Clear history
                 </button>
               )}
             </div>
+            {i === 0 && askClear && (
+              <div className="card ask-clear" role="alertdialog" aria-labelledby="ask-clear-title">
+                <div className="row">
+                  <div className="text">
+                    <div className="title" id="ask-clear-title">
+                      Clear all recent dictations?
+                    </div>
+                    <div className="hint">They can't be brought back.</div>
+                  </div>
+                  <button className="btn" autoFocus onClick={keepAll}>
+                    Cancel
+                  </button>
+                  <button
+                    className="btn primary"
+                    onClick={() => {
+                      setAskClear(false);
+                      api.clearHistory().catch((e) => props.onError(String(e)));
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            )}
             <ul className="card history-list">
               {d.entries.map((e) => (
                 <li className="history" key={e.at}>

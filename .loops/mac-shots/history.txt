@@ -1,8 +1,22 @@
 # Recent dictations on Home. Start the debug build with --seed-history for
-# three sample dictations. Delete removes the newest row only; Clear history
-# then shows the empty list.
+# three sample dictations. Delete removes the newest row only. Clear history
+# asks first: Cancel and Esc keep the list, Clear empties it.
 waitfor Get started
 waitfor Clear history
+shot history-seeded
+click Clear history
+waitfor Cancel
+wait 500
+shot history-clear-ask
+tree
+click Cancel
+wait 500
+shot history-clear-cancelled
+click Clear history
+waitfor Cancel
+key escape
+wait 500
+shot history-clear-escaped
 click Copy
 wait 200
 shot history-before-delete
@@ -10,6 +24,9 @@ click Delete
 wait 500
 shot history-one-deleted
 click Clear history
+waitfor Cancel
+click Clear
+wait 800
 wait 500
 shot history-empty
 tree

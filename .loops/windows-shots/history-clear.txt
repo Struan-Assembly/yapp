@@ -1,0 +1,9 @@
+# Clear history asks before it empties Recent. Start the debug build with
+# --seed-history.
+waitfor Clear history
+wait 1500
+click Clear history
+waitfor Cancel
+wait 500
+shot win-history-clear-ask
+tree
