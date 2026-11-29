@@ -4,7 +4,8 @@
 /// Replace `heard` with `written` wherever it appears in a transcript.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
-    /// Word or phrase as the model writes it. Matched whole word, ignoring case.
+    /// Word or phrase as the model writes it. Matched whole word, ignoring
+    /// case. Empty when the rule only steers recognition toward `written`.
     pub heard: String,
     /// Exactly what to write instead.
     pub written: String,
@@ -22,13 +23,13 @@ pub fn apply(text: &str, rules: &[Rule]) -> String {
 }
 
 /// The written forms of `rules`, for steering the decoder toward them
-/// ([`crate::bias`]). Rules `apply_with` skips are left out, and each form is
-/// given once.
+/// ([`crate::bias`]). A rule needs no `heard` for this: a word on its own
+/// steers and replaces nothing. Each form is given once.
 pub fn phrases(rules: &[Rule]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for r in rules {
         let written = r.written.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !r.heard.trim().is_empty() && !written.is_empty() && !out.contains(&written) {
+        if !written.is_empty() && !out.contains(&written) {
             out.push(written);
         }
     }
@@ -241,6 +242,13 @@ mod tests {
     #[test]
     fn ignores_case() {
         assert_eq!(apply("Sequel is fast", &rules(&[("sequel", "SQL")])), "SQL is fast");
+    }
+
+    #[test]
+    fn a_word_on_its_own_steers_but_replaces_nothing() {
+        let r = rules(&[("", "Kubernetes"), ("jason", "")]);
+        assert_eq!(phrases(&r), ["Kubernetes"]);
+        assert_eq!(apply("jason runs kubernetes", &r), "jason runs kubernetes");
     }
 
     #[test]

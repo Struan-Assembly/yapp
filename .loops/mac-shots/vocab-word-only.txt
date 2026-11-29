@@ -1,0 +1,21 @@
+# Vocabulary with a word on its own: the add form empty and filled, then a
+# word-only row above a normal row.
+waitfor Get started
+click Vocabulary
+waitfor Write it as
+wait 500
+shot mac-vocab-empty
+click Yapp hears
+keys jason
+key tab
+keys Jayson
+wait 500
+shot mac-vocab-filled
+key return
+click Write it as
+keys Kubernetes
+wait 500
+shot mac-vocab-filled-word-only
+key return
+wait 500
+shot mac-vocab-rows

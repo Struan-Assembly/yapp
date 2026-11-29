@@ -267,6 +267,14 @@ mod tests {
     }
 
     #[test]
+    fn a_word_without_a_heard_form_is_kept() {
+        let (s, problems) = parse(r#"{"vocabulary":[{"heard":"","written":"Kubernetes"},{"heard":"jason","written":"Jayson"}]}"#);
+        let rows: Vec<_> = s.vocabulary.iter().map(|r| (r.heard.as_str(), r.written.as_str())).collect();
+        assert_eq!(rows, [("", "Kubernetes"), ("jason", "Jayson")]);
+        assert!(problems.is_empty());
+    }
+
+    #[test]
     fn a_bad_app_style_row_drops_only_that_row() {
         let (s, problems) = parse(
             r#"{"shortcut":["F5"],"vocabulary":[{"heard":"a","written":"b"}],

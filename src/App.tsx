@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   api,
   onFileDrag,
@@ -44,7 +44,7 @@ const TITLES: Record<Page, string> = {
 };
 
 const BLURBS: Partial<Record<Page, string>> = {
-  vocabulary: "Names and words Yapp keeps getting wrong. Each one is fixed every time you dictate.",
+  vocabulary: "Names and words Yapp keeps getting wrong. Add them here to have them spelled your way.",
   snippets: "Say only the cue and Yapp pastes the saved text, just as you typed it. Said inside a longer sentence, a cue is typed as ordinary words.",
   styles: "Yapp shapes what you say to fit the app you're typing into.",
   transcribe: "Turn a recording into text, with a timestamp for each paragraph. It never leaves this computer.",
@@ -912,12 +912,13 @@ function ToggleRow(props: {
   );
 }
 
-/** Words to fix in every transcript. Edits are kept here while typing and
+/** Words to listen for and fix in every transcript. Edits are kept here while typing and
  * saved when a field loses focus, so each keystroke doesn't write settings. */
 function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) => void }) {
   const [rules, setRules] = useState(props.rules);
   const [draft, setDraft] = useState<VocabRule>({ heard: "", written: "" });
   const heardField = useRef<HTMLInputElement>(null);
+  const hintId = useId();
 
   useEffect(() => setRules(props.rules), [props.rules]);
 
@@ -928,7 +929,7 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
   };
   const edit = (i: number, patch: Partial<VocabRule>) =>
     setRules(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const ready = draft.heard.trim() !== "" && draft.written.trim() !== "";
+  const ready = draft.written.trim() !== "";
   const add = () => {
     if (!ready) return;
     commit([{ heard: draft.heard.trim(), written: draft.written.trim() }, ...rules]);
@@ -946,11 +947,15 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
     <>
       <section className="composer" aria-label="Add a word">
         <label className="composer-field">
-          <span>Yapp hears</span>
+          <span>
+            Yapp hears <small>optional</small>
+          </span>
           <input
             ref={heardField}
             className="field"
             placeholder="e.g. jason"
+            aria-label="Yapp hears"
+            aria-describedby={hintId}
             spellCheck={false}
             value={draft.heard}
             onChange={(e) => setDraft({ ...draft, heard: e.target.value })}
@@ -972,6 +977,9 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
         <button className="btn primary" disabled={!ready} onClick={add}>
           Add
         </button>
+        <p className="composer-hint" id={hintId}>
+          A word on its own helps Yapp hear it. Add what Yapp hears to also replace that.
+        </p>
       </section>
 
       <section className="group">
@@ -986,37 +994,45 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
           </div>
         ) : (
           <ul className="card vocab-list">
-            {rules.map((r, i) => (
-              <li className="vocab" key={i}>
-                <input
-                  className="quiet heard"
-                  aria-label="Yapp hears"
-                  spellCheck={false}
-                  value={r.heard}
-                  onChange={(e) => edit(i, { heard: e.target.value })}
-                  onBlur={() => commit(rules)}
-                />
-                <Arrow />
-                <input
-                  className="quiet written"
-                  aria-label="Write it as"
-                  spellCheck={false}
-                  value={r.written}
-                  onChange={(e) => edit(i, { written: e.target.value })}
-                  onBlur={() => commit(rules)}
-                />
-                <button
-                  className="remove"
-                  aria-label={`Remove ${r.written || r.heard}`}
-                  title="Remove"
-                  onClick={() => commit(rules.filter((_, j) => j !== i))}
-                >
-                  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                    <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                  </svg>
-                </button>
-              </li>
-            ))}
+            {rules.map((r, i) => {
+              // Judged on what is saved, so a field being cleared does not vanish mid-edit.
+              const alone = props.rules[i]?.heard.trim() === "" && props.rules[i]?.written.trim() !== "";
+              return (
+                <li className={alone ? "vocab alone" : "vocab"} key={i}>
+                  {!alone && (
+                    <>
+                      <input
+                        className="quiet heard"
+                        aria-label="Yapp hears"
+                        spellCheck={false}
+                        value={r.heard}
+                        onChange={(e) => edit(i, { heard: e.target.value })}
+                        onBlur={() => commit(rules)}
+                      />
+                      <Arrow />
+                    </>
+                  )}
+                  <input
+                    className="quiet written"
+                    aria-label={alone ? "Word" : "Write it as"}
+                    spellCheck={false}
+                    value={r.written}
+                    onChange={(e) => edit(i, { written: e.target.value })}
+                    onBlur={() => commit(rules)}
+                  />
+                  <button
+                    className="remove"
+                    aria-label={`Remove ${r.written || r.heard}`}
+                    title="Remove"
+                    onClick={() => commit(rules.filter((_, j) => j !== i))}
+                  >
+                    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                      <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
         {rules.length > 0 && <p className="list-note">Click a word to change it.</p>}
