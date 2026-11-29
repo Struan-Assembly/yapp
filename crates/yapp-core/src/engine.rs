@@ -19,6 +19,7 @@ use ort::session::Session;
 use ort::value::{TensorElementType, ValueType};
 use ort::value::Tensor;
 
+use crate::bias::{self, Bias, Pieces};
 use crate::pipeline::Timings;
 use crate::SAMPLE_RATE;
 
@@ -30,15 +31,17 @@ pub const MODEL_FILES: [&str; 4] = [
     "vocab.txt",
 ];
 
-/// Most tokens the decoder may emit without advancing a frame.
-const MAX_SYMBOLS_PER_FRAME: usize = 10;
-
 pub struct Engine {
     _env: Environment,
     preprocessor: Session,
     encoder: Session,
     decoder: Session,
     vocab: Vec<String>,
+    pieces: Pieces,
+    /// The prefix tree of the last phrases asked for, kept so live chunks and
+    /// file chunks do not rebuild it.
+    bias: (Vec<String>, Bias),
+    bonus: bias::Bonus,
     blank: usize,
     state_dims: [[usize; 3]; 2],
     int_inputs_i64: bool,
@@ -106,7 +109,10 @@ impl Engine {
             preprocessor,
             encoder,
             decoder,
+            pieces: Pieces::new(&vocab),
             vocab,
+            bias: (Vec::new(), Bias::none()),
+            bonus: bias::BONUS,
             blank,
             state_dims,
             int_inputs_i64,
@@ -131,14 +137,21 @@ impl Engine {
         self.transcribe(&audio).map(|_| ())
     }
 
-    /// Transcribes mono 16 kHz audio.
-    pub fn transcribe(&mut self, samples: &[f32]) -> Result<String> {
-        self.transcribe_timed(samples, &mut Timings::default())
+    /// Changes the bonus of [`bias::BONUS`], for measuring it in the examples.
+    pub fn set_bias_bonus(&mut self, bonus: bias::Bonus) {
+        self.bonus = bonus;
+        self.bias = (Vec::new(), Bias::none());
     }
 
-    /// Transcribes mono 16 kHz audio, recording how long the preprocess,
-    /// encode and decode stages took in `t`.
-    pub fn transcribe_timed(&mut self, samples: &[f32], t: &mut Timings) -> Result<String> {
+    /// Transcribes mono 16 kHz audio.
+    pub fn transcribe(&mut self, samples: &[f32]) -> Result<String> {
+        self.transcribe_timed(samples, &[], &mut Timings::default())
+    }
+
+    /// Transcribes mono 16 kHz audio with the decode steered toward
+    /// `phrases` (see [`bias`]), recording how long the preprocess, encode
+    /// and decode stages took in `t`.
+    pub fn transcribe_timed(&mut self, samples: &[f32], phrases: &[String], t: &mut Timings) -> Result<String> {
         if samples.len() < SAMPLE_RATE as usize / 10 {
             return Ok(String::new());
         }
@@ -180,6 +193,9 @@ impl Engine {
 
         // 3. Greedy TDT decoding.
         let clock = Instant::now();
+        if self.bias.0 != phrases {
+            self.bias = (phrases.to_vec(), Bias::new(phrases, &self.pieces, self.bonus));
+        }
         let tokens = self.decode(&enc, dim, frames, valid)?;
         let text = detokenize(&self.vocab, &tokens);
         t.decode = clock.elapsed();
@@ -188,39 +204,19 @@ impl Engine {
 
     fn decode(&mut self, enc: &[f32], dim: usize, frames: usize, valid: usize) -> Result<Vec<usize>> {
         let zeros = |d: [usize; 3]| vec![0f32; d[0] * d[1] * d[2]];
-        let mut state = (zeros(self.state_dims[0]), zeros(self.state_dims[1]));
-        let mut tokens: Vec<usize> = Vec::new();
+        let state = (zeros(self.state_dims[0]), zeros(self.state_dims[1]));
         let mut frame_vec = vec![0f32; dim];
-        let vocab_len = self.vocab.len();
-
-        let mut t = 0usize;
-        let mut emitted_here = 0usize;
-        while t < valid {
+        let (vocab_len, blank) = (self.vocab.len(), self.blank);
+        // Taken out for the decode, so the joint can borrow the engine.
+        let tree = std::mem::replace(&mut self.bias.1, Bias::none());
+        let tokens = bias::decode(valid, vocab_len, blank, &tree, state, |t, prev, state| {
             for (d, v) in frame_vec.iter_mut().enumerate() {
                 *v = enc[d * frames + t];
             }
-            let prev = tokens.last().copied().unwrap_or(self.blank);
-            let (logits, new_state) = self.joint(&frame_vec, prev, &state)?;
-            if logits.len() <= vocab_len {
-                bail!("joint output has no duration logits");
-            }
-            let token = argmax(&logits[..vocab_len]);
-            let skip = argmax(&logits[vocab_len..]);
-
-            if token != self.blank {
-                state = new_state;
-                tokens.push(token);
-                emitted_here += 1;
-            }
-            if skip > 0 {
-                t += skip;
-                emitted_here = 0;
-            } else if token == self.blank || emitted_here >= MAX_SYMBOLS_PER_FRAME {
-                t += 1;
-                emitted_here = 0;
-            }
-        }
-        Ok(tokens)
+            self.joint(&frame_vec, prev, state)
+        });
+        self.bias.1 = tree;
+        tokens
     }
 
     /// One decoder + joint step. Returns logits and the decoder state after
@@ -258,16 +254,6 @@ impl Engine {
         let (_, o2) = out["output_states_2"].try_extract_tensor::<f32>().map_err(ort_err)?;
         Ok((logits.to_vec(), (o1.to_vec(), o2.to_vec())))
     }
-}
-
-fn argmax(v: &[f32]) -> usize {
-    let mut best = 0;
-    for (i, &x) in v.iter().enumerate() {
-        if x > v[best] {
-            best = i;
-        }
-    }
-    best
 }
 
 /// Reads `token id` lines into a table indexed by id.

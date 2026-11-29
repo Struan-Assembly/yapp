@@ -20,6 +20,8 @@ const MIN_SPEECH_MS: u32 = 200;
 pub struct Options<'a> {
     pub remove_fillers: bool,
     pub spoken_commands: bool,
+    /// Applied after transcription; their written forms also steer the
+    /// decoder ([`vocab::phrases`]).
     pub rules: &'a [vocab::Rule],
     /// Saying only a snippet's cue pastes its text, unchanged.
     pub snippets: &'a [snippet::Snippet],
@@ -132,11 +134,12 @@ pub fn run_traced<E: DerefMut<Target = Engine>>(
     t: &mut Timings,
     trace: &mut Trace,
 ) -> Result<Option<String>> {
+    let phrases = vocab::phrases(opts.rules);
     let transcribe = |speech: &[f32], t: &mut Timings| {
         let clock = Instant::now();
         let mut engine = engine()?;
         t.engine = clock.elapsed();
-        engine.transcribe_timed(speech, t)
+        engine.transcribe_timed(speech, &phrases, t)
     };
     run_with(samples, rate, opts, transcribe, t, trace)
 }

@@ -478,6 +478,11 @@ impl Controller {
             let first = Instant::now() + Duration::from_secs_f32(yapp_core::file::MAX_CHUNK_SECS);
             let mut recorded: Vec<f32> = Vec::new();
             let mut live: Option<Live> = None;
+            // The Vocabulary words steer the decoder, as at release.
+            let phrases = {
+                let s = this.settings.lock().unwrap();
+                yapp_core::vocab::phrases(&s.vocabulary.iter().map(Into::into).collect::<Vec<yapp_core::vocab::Rule>>())
+            };
             loop {
                 if stopped.recv_timeout(CHUNK_POLL) != Err(RecvTimeoutError::Timeout) {
                     return live;
@@ -492,7 +497,7 @@ impl Controller {
                 }
                 recorded.extend_from_slice(&more);
                 while stopped.try_recv() == Err(TryRecvError::Empty) {
-                    match l.step(&recorded, live::on_engine(|| this.loaded_engine())) {
+                    match l.step(&recorded, live::on_engine(phrases.clone(), || this.loaded_engine())) {
                         Ok(true) => {}
                         Ok(false) => break,
                         Err(e) => {
@@ -578,7 +583,7 @@ impl Controller {
             let result = live.finish(
                 &recording.samples,
                 &opts,
-                live::on_engine(|| this.loaded_engine()),
+                live::on_engine(yapp_core::vocab::phrases(&rules), || this.loaded_engine()),
                 &mut t,
                 &mut trace,
             );

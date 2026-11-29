@@ -2,6 +2,7 @@
 //! builds and tests on any platform. Snippets (`snippet`) and vocabulary (`vocab`) are the user's own text rules.
 
 pub mod audio;
+pub mod bias;
 pub mod cleanup;
 pub mod decode;
 pub mod engine;

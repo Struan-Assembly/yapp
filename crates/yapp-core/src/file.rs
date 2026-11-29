@@ -27,7 +27,8 @@ const PARAGRAPH_CHUNKS: usize = 3;
 const FRAME: usize = SAMPLE_RATE as usize / 50;
 
 pub struct Options<'a> {
-    /// Vocabulary rules applied to each paragraph.
+    /// Vocabulary rules applied to each paragraph; their written forms also
+    /// steer the decoder.
     pub rules: &'a [vocab::Rule],
     /// Longest chunk in seconds; chunks are cut at the quietest point between
     /// half this and this.
@@ -95,6 +96,7 @@ pub fn transcribe<E: DerefMut<Target = Engine>>(
     let rate = SAMPLE_RATE as f32;
     let total_secs = samples.len() as f32 / rate;
     let max_len = (opts.max_chunk_secs * rate) as usize;
+    let phrases = vocab::phrases(opts.rules);
     let mut texts = Vec::new();
     for chunk in chunks(samples, max_len) {
         if cancel.load(Ordering::Relaxed) {
@@ -105,7 +107,7 @@ pub fn transcribe<E: DerefMut<Target = Engine>>(
         // word or two from noise.
         let text = if audio::trim_silence(piece, SAMPLE_RATE, 200).is_some() {
             let mut e = engine()?;
-            e.transcribe(piece)?
+            e.transcribe_timed(piece, &phrases, &mut Default::default())?
         } else {
             String::new()
         };

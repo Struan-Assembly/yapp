@@ -15,6 +15,9 @@
 //! assumes the background keeps up with speech, which holds when a chunk takes
 //! less time to transcribe than it lasts; the background time is printed. Run
 //! each mode in its own process, so neither inherits the other's memory.
+//!
+//! `--word W` (repeated) or `--words FILE` (one per line) adds Vocabulary
+//! words that steer the decoder, to time the decode with them.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -23,7 +26,20 @@ use yapp_core::live::{self, Live};
 use yapp_core::pipeline::{self, ms, Options, Timings, Trace};
 
 fn main() -> anyhow::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
+    let mut it = std::env::args();
+    let (mut args, mut words) = (Vec::new(), Vec::new());
+    while let Some(a) = it.next() {
+        let mut value = || it.next().ok_or_else(|| anyhow::anyhow!("{a} needs a value"));
+        match a.as_str() {
+            "--word" => words.push(value()?),
+            "--words" => words.extend(std::fs::read_to_string(value()?)?.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from)),
+            _ => args.push(a),
+        }
+    }
+    // Each word as a rule, so the run takes the app's path from rules to phrases.
+    let rules: Vec<yapp_core::vocab::Rule> =
+        words.iter().map(|w| yapp_core::vocab::Rule { heard: w.to_lowercase(), written: w.clone() }).collect();
+    println!("words {}", yapp_core::vocab::phrases(&rules).len());
     if args.len() < 3 {
         anyhow::bail!("usage: bench <model dir> <file.wav> [runs] [whole|live]");
     }
@@ -40,7 +56,7 @@ fn main() -> anyhow::Result<()> {
     println!("warm-up {}", ms(clock.elapsed()));
     let engine = Mutex::new(e);
 
-    let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &[], style: None };
+    let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &[], style: None };
     // Each run is 0.1 s shorter than the one before: real dictations never
     // repeat a length, and ONNX Runtime does extra work on a shape it has not seen.
     let step = rate as usize / 10;
@@ -70,7 +86,7 @@ fn main() -> anyhow::Result<()> {
                     // Each chunk's raw text, to check the words at its edges.
                     let pieces = std::cell::RefCell::new(Vec::new());
                     let chunk = || {
-                        let mut f = live::on_engine(|| Ok(engine.lock().unwrap()));
+                        let mut f = live::on_engine(yapp_core::vocab::phrases(&rules), || Ok(engine.lock().unwrap()));
                         let pieces = &pieces;
                         move |s: &[f32], t: &mut Timings| {
                             let text = f(s, t)?;

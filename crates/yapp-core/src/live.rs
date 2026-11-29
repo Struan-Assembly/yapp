@@ -179,8 +179,10 @@ pub fn join(texts: &[String]) -> String {
 
 /// A transcribe function for [`Live`] that takes the engine through `engine`
 /// for each piece, so a lock around it is held for one piece at a time. Adds
-/// the lock wait and the model stages to the timings.
+/// the lock wait and the model stages to the timings. `phrases` steer the
+/// decoder, as [`crate::vocab::phrases`] gives them for the dictation's rules.
 pub fn on_engine<E: DerefMut<Target = Engine>>(
+    phrases: Vec<String>,
     mut engine: impl FnMut() -> Result<E>,
 ) -> impl FnMut(&[f32], &mut Timings) -> Result<String> {
     move |speech, t| {
@@ -188,7 +190,7 @@ pub fn on_engine<E: DerefMut<Target = Engine>>(
         let mut e = engine()?;
         t.engine += clock.elapsed();
         let mut s = Timings::default();
-        let text = e.transcribe_timed(speech, &mut s)?;
+        let text = e.transcribe_timed(speech, &phrases, &mut s)?;
         t.preprocess += s.preprocess;
         t.encode += s.encode;
         t.decode += s.decode;

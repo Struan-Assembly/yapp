@@ -21,6 +21,20 @@ pub fn apply(text: &str, rules: &[Rule]) -> String {
     apply_with(text, rules, true)
 }
 
+/// The written forms of `rules`, for steering the decoder toward them
+/// ([`crate::bias`]). Rules `apply_with` skips are left out, and each form is
+/// given once.
+pub fn phrases(rules: &[Rule]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in rules {
+        let written = r.written.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !r.heard.trim().is_empty() && !written.is_empty() && !out.contains(&written) {
+            out.push(written);
+        }
+    }
+    out
+}
+
 /// Like `apply`; with `capitalise` false (the plain style) an all-lowercase
 /// replacement is never given a sentence-start capital.
 pub fn apply_with(text: &str, rules: &[Rule], capitalise: bool) -> String {
