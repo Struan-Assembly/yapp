@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn scratch_that_works_across_a_boundary() {
-        let out = finish_with(&["Buy some milk. And a loaf of white.", "scratch that brown bread.", "Then go home."]);
+        let out = finish_with(&["Buy some milk. And a loaf of white.", "Scratch that, brown bread.", "Then go home."]);
         assert_eq!(out.as_deref(), Some("Buy some milk. Brown bread. Then go home."));
     }
 }

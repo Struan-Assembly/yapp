@@ -1,5 +1,7 @@
 //! Clean dictation: drops filler words and acts on a few spoken commands
 //! ("new line", "new paragraph", "scratch that"), on the transcript alone.
+//! A command is said on its own, with a short pause around it, which the model
+//! writes as punctuation. The same words inside a sentence stay as text.
 //! English only.
 
 /// One word of the transcript, split into the punctuation around its letters.
@@ -28,6 +30,11 @@ impl Word {
 
     fn ends_sentence(&self) -> bool {
         self.trail.trim_end_matches(['"', '\'', ')', ']', '”', '’']).ends_with(['.', '?', '!'])
+    }
+
+    /// Whether punctuation after the word marks a pause.
+    fn ends_with_pause(&self) -> bool {
+        self.trail.trim_end_matches(['"', '\'', ')', ']', '”', '’']).ends_with([',', '.', '?', '!', ';', ':'])
     }
 
     fn capitalise(&mut self) {
@@ -63,6 +70,18 @@ fn at_sentence_start(out: &[Item]) -> bool {
         None | Some(Item::Break(_)) => true,
         Some(Item::Word(w)) => w.ends_sentence(),
     }
+}
+
+/// Whether the two-word command at `words[i]` is set off from the speech around
+/// it: a pause or nothing before it, and a pause or nothing after it.
+fn stands_alone(words: &[Word], i: usize, out: &[Item]) -> bool {
+    // `out` too, because a removed filler may sit between the pause and the command.
+    let before = match out.last() {
+        None | Some(Item::Break(_)) => true,
+        Some(Item::Word(w)) => w.ends_with_pause() || words[i - 1].ends_with_pause(),
+    };
+    let after = i + 2 == words.len() || words[i + 1].ends_with_pause();
+    before && after
 }
 
 /// Deletes the sentence before the command: back to the previous `.`, `?`, `!`,
@@ -118,7 +137,7 @@ pub fn clean(text: &str, remove_fillers: bool, spoken_commands: bool) -> String 
                 ("scratch", Some("that")) => Some(0),
                 _ => None,
             };
-            if let Some(breaks) = command {
+            if let Some(breaks) = command.filter(|_| stands_alone(&words, i, &out)) {
                 changed = true;
                 i += 2;
                 capitalise_next = true;
@@ -217,6 +236,18 @@ mod tests {
     #[test]
     fn commands_need_the_whole_phrase() {
         assert_eq!(both("I bought a new linen shirt and a news paragraph"), "I bought a new linen shirt and a news paragraph");
+    }
+
+    #[test]
+    fn commands_inside_a_sentence_stay_as_text() {
+        for t in [
+            "Apple announced a new line of laptops today.",
+            "I really need to scratch that itch.",
+            "We met last week. You should scratch that off the list.",
+            "Write a new paragraph about dogs.",
+        ] {
+            assert_eq!(both(t), t);
+        }
     }
 
     #[test]
