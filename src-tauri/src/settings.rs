@@ -140,10 +140,95 @@ pub fn path(config_dir: &Path) -> PathBuf {
 }
 
 pub fn load(config_dir: &Path) -> Settings {
-    std::fs::read_to_string(path(config_dir))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    let Ok(text) = std::fs::read_to_string(path(config_dir)) else { return Settings::default() };
+    let (settings, problems) = parse(&text);
+    if let Some(w) = warning(&problems) {
+        log::warn!("{w}");
+    }
+    settings
+}
+
+/// What went wrong while reading the file. Holds names only, never values.
+#[derive(Debug, PartialEq)]
+enum Problem {
+    NotJson,
+    /// The field fell back to its default.
+    Defaulted(String),
+    /// Some rows of the list were dropped.
+    RowsDropped(String),
+}
+
+fn warning(problems: &[Problem]) -> Option<String> {
+    if problems.is_empty() {
+        return None;
+    }
+    if problems.contains(&Problem::NotJson) {
+        return Some("settings.json is not valid JSON; using defaults".into());
+    }
+    let names = |want_rows: bool| -> Vec<&str> {
+        problems
+            .iter()
+            .filter_map(|p| match p {
+                Problem::Defaulted(n) if !want_rows => Some(n.as_str()),
+                Problem::RowsDropped(n) if want_rows => Some(n.as_str()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut parts = Vec::new();
+    let d = names(false);
+    if !d.is_empty() {
+        parts.push(format!("fields reset to default: {}", d.join(", ")));
+    }
+    let r = names(true);
+    if !r.is_empty() {
+        parts.push(format!("rows dropped in: {}", r.join(", ")));
+    }
+    Some(format!("settings.json had problems; {}", parts.join("; ")))
+}
+
+fn keep_good_rows<T: serde::de::DeserializeOwned>(rows: &mut Vec<serde_json::Value>) -> bool {
+    let before = rows.len();
+    rows.retain(|r| serde_json::from_value::<T>(r.clone()).is_ok());
+    rows.len() != before
+}
+
+/// Reads each field on its own, so a bad value costs only that field (or,
+/// in a list, only that row).
+fn parse(text: &str) -> (Settings, Vec<Problem>) {
+    use serde_json::{Map, Value};
+    let Ok(Value::Object(file)) = serde_json::from_str::<Value>(text) else {
+        return (Settings::default(), vec![Problem::NotJson]);
+    };
+    let Ok(Value::Object(mut merged)) = serde_json::to_value(Settings::default()) else {
+        return (Settings::default(), Vec::new());
+    };
+    let mut problems = Vec::new();
+    for (key, mut value) in file {
+        if !merged.contains_key(&key) {
+            continue;
+        }
+        if let Value::Array(rows) = &mut value {
+            let dropped = match key.as_str() {
+                "vocabulary" => keep_good_rows::<VocabRule>(rows),
+                "snippets" => keep_good_rows::<SnippetRow>(rows),
+                "appStyles" => keep_good_rows::<AppStyle>(rows),
+                _ => false,
+            };
+            if dropped {
+                problems.push(Problem::RowsDropped(key.clone()));
+            }
+        }
+        let mut candidate: Map<String, Value> = merged.clone();
+        candidate.insert(key.clone(), value);
+        if serde_json::from_value::<Settings>(Value::Object(candidate.clone())).is_ok() {
+            merged = candidate;
+        } else {
+            problems.push(Problem::Defaulted(key));
+        }
+    }
+    let settings = serde_json::from_value(Value::Object(merged)).unwrap_or_default();
+    (settings, problems)
 }
 
 pub fn save(config_dir: &Path, settings: &Settings) -> anyhow::Result<()> {
@@ -170,6 +255,40 @@ mod tests {
         assert!(s.vocabulary.is_empty() && s.snippets.is_empty());
         assert!(s.remove_fillers && s.spoken_commands);
         assert!(s.match_app_style && !s.save_recordings);
+    }
+
+    #[test]
+    fn a_bad_app_style_row_drops_only_that_row() {
+        let (s, problems) = parse(
+            r#"{"shortcut":["F5"],"vocabulary":[{"heard":"a","written":"b"}],
+            "snippets":[{"cue":"sig","text":"Best, Me"}],
+            "appStyles":[{"app":"x.exe","style":"shouting"},{"app":"y.exe","style":"casual"}]}"#,
+        );
+        assert_eq!(s.shortcut, ["F5"]);
+        assert_eq!(s.vocabulary.len(), 1);
+        assert_eq!(s.snippets.len(), 1);
+        assert_eq!(s.app_styles, [AppStyle { app: "y.exe".into(), style: Style::Casual }]);
+        assert_eq!(problems, [Problem::RowsDropped("appStyles".into())]);
+    }
+
+    #[test]
+    fn an_unknown_mode_defaults_and_keeps_the_rest() {
+        let (s, problems) = parse(r#"{"mode":"hover","output":"copy","shortcut":["F6"],"snippets":[{"cue":"c","text":"t"}]}"#);
+        assert_eq!(s.mode, Mode::Hold);
+        assert_eq!((s.output, s.shortcut, s.snippets.len()), (Output::Copy, vec!["F6".to_string()], 1));
+        assert_eq!(problems, [Problem::Defaulted("mode".into())]);
+    }
+
+    #[test]
+    fn the_warning_names_fields_and_holds_no_values() {
+        let (_, problems) = parse(
+            r#"{"mode":"SECRETMODE","snippets":[{"cue":"c","text":"SECRETTEXT"},7],"appStyles":[{"app":"SECRETAPP","style":"x"}]}"#,
+        );
+        let w = warning(&problems).unwrap();
+        assert!(w.contains("mode") && w.contains("snippets") && w.contains("appStyles"));
+        assert!(!w.contains("SECRET"));
+        let (_, bad) = parse("not json SECRET");
+        assert!(!warning(&bad).unwrap().contains("SECRET"));
     }
 
     #[test]
