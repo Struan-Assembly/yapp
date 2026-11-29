@@ -25,7 +25,7 @@ pub enum HotkeyEvent {
     Pressed,
     Released,
     /// Another key was pressed during a modifier-only shortcut, so the user
-    /// is typing rather than dictating.
+    /// is typing rather than dictating, or Esc was pressed while recording.
     Cancelled,
 }
 
@@ -128,6 +128,9 @@ const MODIFIERS: [&str; 8] = [
     "MetaRight",
 ];
 
+/// Discards a recording in progress, whatever the shortcut and mode.
+const CANCEL_KEY: &str = "Escape";
+
 fn is_modifier(key: &str) -> bool {
     MODIFIERS.contains(&key)
 }
@@ -142,13 +145,27 @@ pub struct Matcher {
     down: HashSet<String>,
     active: bool,
     paused: bool,
+    /// A recording is in progress, so Esc cancels it. Set by the controller.
+    recording: bool,
+    /// Esc cancelled a recording and is still held: its repeats and release
+    /// are swallowed too, so the focused app sees none of it.
+    cancel_held: bool,
     handler: Handler,
     probe: Probe,
 }
 
 impl Matcher {
     fn new(handler: Handler, probe: Probe) -> Self {
-        Self { combo: Vec::new(), down: HashSet::new(), active: false, paused: false, handler, probe }
+        Self {
+            combo: Vec::new(),
+            down: HashSet::new(),
+            active: false,
+            paused: false,
+            recording: false,
+            cancel_held: false,
+            handler,
+            probe,
+        }
     }
 
     /// Feeds one key transition. Returns true when the event should be
@@ -164,6 +181,20 @@ impl Matcher {
             return false;
         }
         let in_combo = self.combo.iter().any(|k| k == key);
+
+        if key == CANCEL_KEY && !in_combo {
+            if self.cancel_held {
+                self.cancel_held = pressed;
+                return true;
+            }
+            if pressed && self.recording {
+                self.recording = false;
+                self.active = false;
+                self.cancel_held = true;
+                (self.handler)(HotkeyEvent::Cancelled);
+                return true;
+            }
+        }
 
         if self.active {
             if !pressed && in_combo {
@@ -206,6 +237,7 @@ impl Matcher {
     pub fn reset(&mut self) {
         self.down.clear();
         self.active = false;
+        self.cancel_held = false;
     }
 }
 
@@ -259,6 +291,14 @@ impl Hotkey {
         if let Ok(mut m) = self.matcher.lock() {
             m.combo = combo;
             m.active = false;
+        }
+    }
+
+    /// Tells the listener whether a recording is in progress, so Esc cancels
+    /// it. Esc reaches the focused app at all other times.
+    pub fn set_recording(&self, recording: bool) {
+        if let Ok(mut m) = self.matcher.lock() {
+            m.recording = recording;
         }
     }
 
@@ -401,6 +441,27 @@ mod tests {
         assert_eq!(delays, vec![1, 2, 4, 8, 16, 32, 60, 60]);
         b.reset();
         assert_eq!(b.failed().as_secs(), 1);
+    }
+
+    #[test]
+    fn esc_cancels_a_toggle_recording_with_a_single_key_shortcut() {
+        let (mut m, log) = matcher(&["F5"]);
+        // Toggle: press and release F5 start the recording; the key is up.
+        assert!(m.on_key("F5", true));
+        assert!(m.on_key("F5", false));
+        m.recording = true;
+        assert!(m.on_key("Escape", true));
+        assert!(m.on_key("Escape", true)); // repeat
+        assert!(m.on_key("Escape", false));
+        assert_eq!(*log.lock().unwrap(), vec![HotkeyEvent::Pressed, HotkeyEvent::Released, HotkeyEvent::Cancelled]);
+    }
+
+    #[test]
+    fn esc_passes_through_when_not_recording() {
+        let (mut m, log) = matcher(&["F5"]);
+        assert!(!m.on_key("Escape", true));
+        assert!(!m.on_key("Escape", false));
+        assert!(log.lock().unwrap().is_empty());
     }
 
     #[test]

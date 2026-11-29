@@ -51,6 +51,7 @@ function Overlay() {
               ))}
             </span>
             <span>Listening</span>
+            {kind === "recording" && <span className="hint">Esc to cancel</span>}
           </>
         )}
         {kind === "transcribing" && (

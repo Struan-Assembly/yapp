@@ -16,7 +16,7 @@ use crate::history::{Entry, History};
 use crate::hotkey::{Health, Hotkey, HotkeyEvent};
 use crate::problem::{self, Problem};
 use crate::recorder::{MicHealth, Recorder, Recording};
-use crate::settings::{self, Mode, Settings};
+use crate::settings::{self, Mode, Output, Settings};
 use crate::system_events::{self, SystemEvent};
 use crate::tray::Tray;
 use crate::{apps, lab, models, paste, permissions, sound};
@@ -30,6 +30,39 @@ const TAIL: Duration = Duration::from_millis(250);
 /// When the microphone has heard nothing at speech level for this long at
 /// release, the user already finished and the tail is skipped.
 const QUIET_AT_RELEASE: Duration = Duration::from_millis(200);
+
+/// A recording left running stops on its own after this long. Chosen, not
+/// measured: long enough for any dictation, short enough that a forgotten
+/// toggle recording does not hold the microphone and memory for hours.
+const MAX_RECORDING: Duration = Duration::from_secs(30 * 60);
+/// What the overlay says when a recording hit [`MAX_RECORDING`].
+const LIMIT_COPIED: &str = "Stopped after 30 minutes. The text was copied.";
+const LIMIT_NO_SPEECH: &str = "Stopped after 30 minutes. No speech was heard.";
+
+/// Why a recording stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// The shortcut, or a lost microphone.
+    User,
+    /// It ran for [`MAX_RECORDING`].
+    Limit,
+}
+
+/// Whether a recording that has run this long must stop on its own.
+fn over_limit(recording_for: Duration) -> bool {
+    recording_for >= MAX_RECORDING
+}
+
+/// How a finished dictation is delivered. A recording that stopped on its own
+/// is copied, never pasted: the app in front may no longer be the one the user
+/// meant. Without Accessibility Yapp can only copy.
+fn delivery(chosen: Output, stop: Stop, can_paste: bool) -> Output {
+    if stop == Stop::Limit || !can_paste {
+        Output::Copy
+    } else {
+        chosen
+    }
+}
 
 /// How often a recording is checked for a finished stretch of speech.
 const CHUNK_POLL: Duration = Duration::from_secs(1);
@@ -46,6 +79,8 @@ enum Event {
     Hotkey(HotkeyEvent),
     /// The microphone disconnected during a recording.
     MicLost,
+    /// The recording reached [`MAX_RECORDING`].
+    Limit,
     System(SystemEvent),
     HotkeyHealth(Health),
     MicHealth(MicHealth),
@@ -346,8 +381,15 @@ impl Controller {
         let event = match event {
             Event::Hotkey(e) => e,
             // Keep what was captured before the disconnect.
-            Event::MicLost if self.phase() == Phase::Recording => return self.finish_recording(Duration::ZERO),
+            Event::MicLost if self.phase() == Phase::Recording => {
+                return self.finish_recording(Duration::ZERO, Stop::User)
+            }
             Event::MicLost => return,
+            Event::Limit if self.phase() == Phase::Recording => {
+                log::info!("recording stopped after {} minutes", MAX_RECORDING.as_secs() / 60);
+                return self.finish_recording(Duration::ZERO, Stop::Limit);
+            }
+            Event::Limit => return,
             Event::System(e) => {
                 // The user left: the shortcut's release will never arrive,
                 // and nobody is talking to Yapp.
@@ -369,8 +411,8 @@ impl Controller {
         };
         match (event, mode, self.phase()) {
             (HotkeyEvent::Pressed, _, Phase::Idle) => self.start_recording(),
-            (HotkeyEvent::Pressed, Mode::Toggle, Phase::Recording) => self.finish_recording(self.tail()),
-            (HotkeyEvent::Released, Mode::Hold, Phase::Recording) => self.finish_recording(self.tail()),
+            (HotkeyEvent::Pressed, Mode::Toggle, Phase::Recording) => self.finish_recording(self.tail(), Stop::User),
+            (HotkeyEvent::Released, Mode::Hold, Phase::Recording) => self.finish_recording(self.tail(), Stop::User),
             (HotkeyEvent::Cancelled, _, Phase::Recording) => self.cancel_recording(),
             _ => {}
         }
@@ -476,7 +518,7 @@ impl Controller {
 
     /// Stops after `tail` more audio and transcribes. Presses during the tail
     /// are ignored, since the phase is already Transcribing.
-    fn finish_recording(self: &Arc<Self>, tail: Duration) {
+    fn finish_recording(self: &Arc<Self>, tail: Duration, stop: Stop) {
         let released = Instant::now();
         let held = self.started.lock().unwrap().take().map(|t| t.elapsed()).unwrap_or_default();
         if self.settings.lock().unwrap().mode == Mode::Hold && held < MIN_HOLD {
@@ -543,11 +585,7 @@ impl Controller {
             }
             match result {
                 Ok(Some(text)) => {
-                    let output = if permissions::accessibility_granted() {
-                        output
-                    } else {
-                        crate::settings::Output::Copy
-                    };
+                    let output = delivery(output, stop, permissions::accessibility_granted());
                     let mut pt = paste::Timings::default();
                     let err = paste::deliver(&this.app, &text, output, &mut pt).err().map(|e| format!("{e:#}"));
                     let total = released.elapsed();
@@ -568,6 +606,8 @@ impl Controller {
                     this.set_phase(Phase::Idle);
                     if err.is_some() {
                         this.emit_state(err);
+                    } else if stop == Stop::Limit {
+                        this.emit_notice(LIMIT_COPIED);
                     } else if !permissions::accessibility_granted() {
                         this.emit_state(Some("Copied. Allow Accessibility in Settings so Yapp can paste.".into()));
                     }
@@ -580,6 +620,9 @@ impl Controller {
                         ms(released.elapsed())
                     );
                     this.set_phase(Phase::Idle);
+                    if stop == Stop::Limit {
+                        this.emit_notice(LIMIT_NO_SPEECH);
+                    }
                 }
                 Err(e) => {
                     this.set_phase(Phase::Idle);
@@ -701,7 +744,15 @@ impl Controller {
     fn spawn_level_meter(self: &Arc<Self>) {
         let this = self.clone();
         std::thread::spawn(move || {
+            let mut limit_sent = false;
             while this.phase() == Phase::Recording {
+                let ran = this.started.lock().unwrap().map(|t| t.elapsed()).unwrap_or_default();
+                if !limit_sent && over_limit(ran) {
+                    limit_sent = true;
+                    if let Some(tx) = this.events.get() {
+                        let _ = tx.send(Event::Limit);
+                    }
+                }
                 let _ = this.app.emit_to("overlay", "yapp://level", this.recorder.level());
                 if this.recorder.take_lost() {
                     if let Some(tx) = this.events.get() {
@@ -715,6 +766,9 @@ impl Controller {
 
     fn set_phase(&self, phase: Phase) {
         *self.phase.lock().unwrap() = phase;
+        if let Some(h) = self.hotkey.get() {
+            h.set_recording(phase == Phase::Recording);
+        }
         if let Some(t) = self.tray.get() {
             t.set_phase(phase);
         }
@@ -724,6 +778,11 @@ impl Controller {
     pub fn emit_state(&self, error: Option<String>) {
         let reason = error.as_ref().and_then(|_| self.find_problem()).map(|p| p.text);
         self.emit_state_because(error, reason);
+    }
+
+    /// Shows a message on the overlay that is not a failure of the app.
+    fn emit_notice(&self, text: &str) {
+        self.emit_state_because(Some(text.to_string()), Some(text.to_string()));
     }
 
     /// `reason` is the short sentence for the overlay when the failure has a
@@ -870,4 +929,17 @@ pub fn data_dir(app: &AppHandle) -> std::path::PathBuf {
 
 pub fn config_dir(app: &AppHandle) -> std::path::PathBuf {
     app.path().app_config_dir().expect("app config dir")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_at_the_limit_stops_and_is_copied_not_pasted() {
+        assert!(!over_limit(MAX_RECORDING - Duration::from_millis(1)));
+        assert!(over_limit(MAX_RECORDING));
+        assert_eq!(delivery(Output::Paste, Stop::Limit, true), Output::Copy);
+        assert_eq!(delivery(Output::Paste, Stop::User, true), Output::Paste);
+    }
 }
