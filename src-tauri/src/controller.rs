@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use yapp_core::cleanup::KeyAction;
 use yapp_core::live::{self, Live};
 use yapp_core::pipeline::{self, ms, Timings, Trace};
 use yapp_core::Engine;
@@ -62,6 +63,16 @@ fn delivery(chosen: Output, stop: Stop, can_paste: bool) -> Output {
     } else {
         chosen
     }
+}
+
+/// The key to press once a dictation is delivered: the one it asked for, else
+/// Enter when it pasted text into an app with auto-send. Only a paste presses
+/// keys, and a snippet never does.
+fn key_after(output: Output, snippet: bool, asked: Option<KeyAction>, has_text: bool, auto_send: bool) -> Option<KeyAction> {
+    if output != Output::Paste || snippet {
+        return None;
+    }
+    asked.or((has_text && auto_send).then_some(KeyAction::Enter))
 }
 
 /// How often a recording is checked for a finished stretch of speech.
@@ -588,8 +599,16 @@ impl Controller {
             match result {
                 Ok(Some(text)) => {
                     let output = delivery(output, stop, permissions::accessibility_granted());
+                    // Asked of the app in front now, not at release: Enter must
+                    // not follow the user into an app without auto-send.
+                    // The app is looked up only when some row can say yes, and
+                    // without the settings lock: on macOS it can wait on a browser.
+                    let any_auto_send = this.settings.lock().unwrap().app_styles.iter().any(|a| a.auto_send);
+                    let front = (output == Output::Paste && any_auto_send).then(apps::foreground).flatten();
+                    let auto_send = this.settings.lock().unwrap().auto_send(front.as_ref().map(|a| a.id.as_str()));
+                    let key = key_after(output, trace.snippet, trace.action, true, auto_send);
                     let mut pt = paste::Timings::default();
-                    let err = paste::deliver(&this.app, &text, output, &mut pt).err().map(|e| format!("{e:#}"));
+                    let err = paste::deliver(&this.app, &text, output, key, &mut pt).err().map(|e| format!("{e:#}"));
                     let total = released.elapsed();
                     // Updating the history rebuilds the tray menu on the main
                     // thread, so it waits until the text is delivered.
@@ -615,8 +634,17 @@ impl Controller {
                     }
                 }
                 Ok(None) => {
+                    // "press enter" on its own leaves no text, only the key.
+                    // Without Accessibility that key cannot be pressed; say so.
+                    let blocked = !permissions::accessibility_granted()
+                        && key_after(delivery(output, stop, true), trace.snippet, trace.action, false, false).is_some();
+                    let output = delivery(output, stop, permissions::accessibility_granted());
+                    let err = key_after(output, trace.snippet, trace.action, false, false)
+                        .and_then(|k| paste::press(k).err())
+                        .map(|e| format!("{e:#}"))
+                        .or_else(|| blocked.then(|| "Allow Accessibility in Settings so Yapp can press the key.".into()));
                     log::info!(
-                        "dictation: no speech, stop {}, start {}, {t}, total {}",
+                        "dictation: no text, stop {}, start {}, {t}, total {}",
                         ms(stopped),
                         ms(begun),
                         ms(released.elapsed())
@@ -624,6 +652,8 @@ impl Controller {
                     this.set_phase(Phase::Idle);
                     if stop == Stop::Limit {
                         this.emit_notice(LIMIT_NO_SPEECH);
+                    } else if err.is_some() {
+                        this.emit_state(err);
                     }
                 }
                 Err(e) => {
@@ -684,6 +714,22 @@ impl Controller {
             out.push(lab::Rerun { id: clip.id, output, errors, words });
         }
         Ok(out)
+    }
+
+    /// Sample entries for the Styles list.
+    #[cfg(debug_assertions)]
+    pub fn seed_apps(&self) {
+        let samples: [(&str, &str); 3] = if cfg!(windows) {
+            [("notepad.exe", "Notepad"), ("windowsterminal.exe", "Windows Terminal"), ("slack.exe", "Slack")]
+        } else {
+            [("com.apple.textedit", "TextEdit"), ("com.apple.terminal", "Terminal"), ("com.tinyspeck.slackmacgap", "Slack")]
+        };
+        for (id, name) in samples {
+            let app = apps::App { id: id.into(), name: name.into() };
+            if let Err(e) = apps::remember(&config_dir(&self.app), &app) {
+                log::warn!("--seed-apps: {e:#}");
+            }
+        }
     }
 
     /// Apps Yapp has typed into, newest first, with the style each gets.
@@ -967,5 +1013,16 @@ mod tests {
         assert!(over_limit(MAX_RECORDING));
         assert_eq!(delivery(Output::Paste, Stop::Limit, true), Output::Copy);
         assert_eq!(delivery(Output::Paste, Stop::User, true), Output::Paste);
+    }
+
+    #[test]
+    fn only_a_pasted_dictation_presses_a_key() {
+        use KeyAction::{Enter, Tab};
+        assert_eq!(key_after(Output::Paste, false, Some(Tab), true, true), Some(Tab));
+        assert_eq!(key_after(Output::Paste, false, None, true, true), Some(Enter));
+        assert_eq!(key_after(Output::Paste, false, Some(Enter), false, false), Some(Enter));
+        assert_eq!(key_after(Output::Paste, false, None, false, true), None);
+        assert_eq!(key_after(Output::Paste, true, None, true, true), None);
+        assert_eq!(key_after(Output::Copy, false, Some(Enter), true, true), None);
     }
 }

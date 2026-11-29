@@ -33,6 +33,8 @@ export interface Settings {
 export interface AppStyle {
   app: string;
   style: Style;
+  /** Press Enter after every dictation into the app. */
+  autoSend?: boolean;
 }
 
 /** An app Yapp has typed into. */

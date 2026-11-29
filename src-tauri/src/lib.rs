@@ -363,6 +363,12 @@ pub fn run() {
             if std::env::args().any(|a| a == "--seed-history") {
                 ctl.seed_history();
             }
+            // Debug builds can start with sample apps on the Styles page, for
+            // pictures without dictating into them.
+            #[cfg(debug_assertions)]
+            if std::env::args().any(|a| a == "--seed-apps") {
+                ctl.seed_apps();
+            }
             // Debug builds can be told to show a problem, for pictures:
             // --force-problem=shortcut|mic|model|accessibility.
             #[cfg(debug_assertions)]

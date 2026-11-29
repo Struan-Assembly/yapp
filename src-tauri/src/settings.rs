@@ -63,9 +63,18 @@ pub struct AppStyle {
     /// The app's id: its program file on Windows, its bundle id on macOS.
     pub app: String,
     pub style: Style,
+    /// Press Enter after every dictation pasted into the app.
+    #[serde(default, rename = "autoSend")]
+    pub auto_send: bool,
 }
 
 impl Settings {
+    /// Whether dictations into `app` end with Enter. Holds with style
+    /// matching off too: it is not part of how the text is written.
+    pub fn auto_send(&self, app: Option<&str>) -> bool {
+        app.is_some_and(|id| self.app_styles.iter().any(|a| a.app == id && a.auto_send))
+    }
+
     /// The style for text going into `app`, or None to leave it as
     /// transcribed.
     pub fn style_for(&self, app: Option<&str>) -> Option<Style> {
@@ -267,7 +276,7 @@ mod tests {
         assert_eq!(s.shortcut, ["F5"]);
         assert_eq!(s.vocabulary.len(), 1);
         assert_eq!(s.snippets.len(), 1);
-        assert_eq!(s.app_styles, [AppStyle { app: "y.exe".into(), style: Style::Casual }]);
+        assert_eq!(s.app_styles, [AppStyle { app: "y.exe".into(), style: Style::Casual, auto_send: false }]);
         assert_eq!(problems, [Problem::RowsDropped("appStyles".into())]);
     }
 
@@ -292,11 +301,23 @@ mod tests {
     }
 
     #[test]
+    fn auto_send_is_off_unless_a_row_turns_it_on() {
+        let (s, problems) = parse(
+            r#"{"appStyles":[{"app":"old.exe","style":"casual"},{"app":"on.exe","style":"plain","autoSend":true}]}"#,
+        );
+        assert_eq!(problems, []);
+        assert!(!s.auto_send(Some("old.exe")));
+        assert!(s.auto_send(Some("on.exe")));
+        let (kept, _) = parse(&serde_json::to_string(&s).unwrap());
+        assert!(kept.auto_send(Some("on.exe")));
+    }
+
+    #[test]
     fn picked_styles_win_over_built_in_ones() {
         let mut s = Settings::default();
         assert_eq!(s.style_for(Some("slack.exe")), Some(Style::Casual));
         assert_eq!(s.style_for(None), Some(Style::Sentences));
-        s.app_styles.push(AppStyle { app: "slack.exe".into(), style: Style::Sentences });
+        s.app_styles.push(AppStyle { app: "slack.exe".into(), style: Style::Sentences, auto_send: false });
         assert_eq!(s.style_for(Some("slack.exe")), Some(Style::Sentences));
         s.match_app_style = false;
         assert_eq!(s.style_for(Some("slack.exe")), None);

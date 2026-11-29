@@ -440,7 +440,7 @@ export function App() {
                     <ToggleRow
                       id="commands"
                       title="Spoken commands"
-                      hint="Say new line, new paragraph or scratch that."
+                      hint="Say new line, new paragraph or scratch that. End with press enter or press tab to press that key when pasting. Enter can send the message or run the command."
                       checked={settings.spokenCommands}
                       onChange={(spokenCommands) => save({ spokenCommands })}
                     />
@@ -1713,9 +1713,13 @@ function Styles(props: { settings: Settings; save: (patch: Partial<Settings>) =>
     };
   }, [settings.appStyles, settings.matchAppStyle]);
 
-  const pick = (app: AppRow, style: Style) => {
+  const rowFor = (app: AppRow) => settings.appStyles.find((a) => a.app === app.id);
+
+  /** Keeps a row only for what differs from Yapp's pick with auto-send off. */
+  const update = (app: AppRow, style: Style, autoSend: boolean) => {
     const rest = settings.appStyles.filter((a) => a.app !== app.id);
-    save({ appStyles: style === app.builtIn ? rest : [...rest, { app: app.id, style }] });
+    const plain = style === app.builtIn && !autoSend;
+    save({ appStyles: plain ? rest : [...rest, { app: app.id, style, autoSend }] });
   };
 
   return (
@@ -1747,8 +1751,11 @@ function Styles(props: { settings: Settings; save: (patch: Partial<Settings>) =>
         </ul>
       </section>
 
-      <section className={`group ${settings.matchAppStyle ? "" : "dim"}`}>
+      <section className="group">
         <h2>Your apps</h2>
+        <p className="hint group-hint">
+          Auto-send presses Enter after each dictation into an app. Enter sends the message or runs the command.
+        </p>
         {apps && apps.length === 0 ? (
           <div className="card empty">
             <p>No apps yet. Dictate into an app and it shows up here, so you can pick its style.</p>
@@ -1765,12 +1772,27 @@ function Styles(props: { settings: Settings; save: (patch: Partial<Settings>) =>
                     {a.style === a.builtIn ? "Yapp's pick" : `Yapp's pick is ${styleLabel(a.builtIn)}`}
                   </div>
                 </div>
-                <Select
-                  labelledBy={`app-${i}-label`}
-                  value={a.style}
-                  onChange={(v) => pick(a, v as Style)}
-                  options={STYLES.map((s) => ({ value: s.id, label: s.label }))}
-                />
+                <span className="auto-send">
+                  <span aria-hidden="true">Auto-send</span>
+                  <button
+                    id={`autosend-${i}`}
+                    className="switch"
+                    role="switch"
+                    aria-checked={rowFor(a)?.autoSend ?? false}
+                    aria-label={`Auto-send in ${a.name}`}
+                    // The stored style, not the shown one: with matching off
+                    // the list shows no pick of its own.
+                    onClick={() => update(a, rowFor(a)?.style ?? a.builtIn, !rowFor(a)?.autoSend)}
+                  />
+                </span>
+                <div className={settings.matchAppStyle ? "" : "dim"}>
+                  <Select
+                    labelledBy={`app-${i}-label`}
+                    value={a.style}
+                    onChange={(v) => update(a, v as Style, rowFor(a)?.autoSend ?? false)}
+                    options={STYLES.map((s) => ({ value: s.id, label: s.label }))}
+                  />
+                </div>
               </div>
             ))}
           </div>

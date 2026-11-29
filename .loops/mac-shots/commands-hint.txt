@@ -1,0 +1,4 @@
+waitfor Get started
+click Settings
+wait 700
+shot mac-commands-hint

@@ -1,0 +1,6 @@
+waitfor Get started
+click Styles
+waitfor How each style writes
+click Auto-send in Windows Terminal
+wait 700
+shot win-auto-send

@@ -1,0 +1,7 @@
+waitfor Get started
+click Styles
+waitfor How each style writes
+click Auto-send in Terminal
+wait 700
+shot mac-auto-send
+tree

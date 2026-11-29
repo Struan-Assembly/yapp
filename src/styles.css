@@ -1835,8 +1835,23 @@ body.overlay {
 
 /* Styles page. */
 
-.group.dim {
+.group.dim,
+.row > .dim {
   opacity: 0.5;
+}
+
+.group-hint {
+  margin: -2px 0 8px;
+  padding: 0 14px;
+}
+
+.auto-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-small);
 }
 
 .style-list {
