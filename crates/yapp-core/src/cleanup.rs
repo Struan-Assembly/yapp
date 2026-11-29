@@ -2,7 +2,16 @@
 //! ("new line", "new paragraph", "scratch that"), on the transcript alone.
 //! A command is said on its own, with a short pause around it, which the model
 //! writes as punctuation. The same words inside a sentence stay as text.
+//! "press enter" and "press tab" are commands only as the last thing said: they
+//! are taken out of the text and handed to the caller as a [`KeyAction`].
 //! English only.
+
+/// A key the dictation asked for by ending with "press enter" or "press tab".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyAction {
+    Enter,
+    Tab,
+}
 
 /// One word of the transcript, split into the punctuation around its letters.
 #[derive(Clone)]
@@ -98,16 +107,30 @@ fn scratch(out: &mut Vec<Item>) {
     }
 }
 
+/// Drops the pause punctuation left before a command that was taken out.
+fn trim_pause(out: &mut [Item]) {
+    if let Some(Item::Word(prev)) = out.last_mut() {
+        prev.trail = prev.trail.trim_end_matches([',', ';', ':']).to_string();
+    }
+}
+
 /// Returns `text` with filler words removed (`remove_fillers`) and spoken
 /// commands acted on (`spoken_commands`). Text with nothing to clean comes back
 /// unchanged. The result may be empty, for example after "scratch that".
 pub fn clean(text: &str, remove_fillers: bool, spoken_commands: bool) -> String {
+    clean_with_action(text, remove_fillers, spoken_commands).0
+}
+
+/// Like [`clean`], and also returns the key the text asked for at its end
+/// (only with `spoken_commands`). The phrase is not part of the returned text.
+pub fn clean_with_action(text: &str, remove_fillers: bool, spoken_commands: bool) -> (String, Option<KeyAction>) {
     if !remove_fillers && !spoken_commands {
-        return text.to_string();
+        return (text.to_string(), None);
     }
     let words: Vec<Word> = text.split_whitespace().map(Word::parse).collect();
     let mut out: Vec<Item> = Vec::new();
     let mut changed = false;
+    let mut action = None;
     let mut capitalise_next = false;
     let mut i = 0;
     while i < words.len() {
@@ -131,6 +154,17 @@ pub fn clean(text: &str, remove_fillers: bool, spoken_commands: bool) -> String 
 
         if spoken_commands && w.trail.is_empty() {
             let next = words.get(i + 1).filter(|n| n.lead.is_empty()).map(Word::lower);
+            let key = match (lower.as_str(), next.as_deref()) {
+                ("press", Some("enter")) => Some(KeyAction::Enter),
+                ("press", Some("tab")) => Some(KeyAction::Tab),
+                _ => None,
+            };
+            if key.is_some() && i + 2 == words.len() && stands_alone(&words, i, &out) {
+                changed = true;
+                action = key;
+                trim_pause(&mut out);
+                break;
+            }
             let command = match (lower.as_str(), next.as_deref()) {
                 ("new", Some("line")) => Some(1),
                 ("new", Some("paragraph")) => Some(2),
@@ -144,9 +178,7 @@ pub fn clean(text: &str, remove_fillers: bool, spoken_commands: bool) -> String 
                 if breaks == 0 {
                     scratch(&mut out);
                 } else {
-                    if let Some(Item::Word(prev)) = out.last_mut() {
-                        prev.trail = prev.trail.trim_end_matches([',', ';', ':']).to_string();
-                    }
+                    trim_pause(&mut out);
                     match out.last_mut() {
                         Some(Item::Break(n)) => *n += breaks,
                         _ => out.push(Item::Break(breaks)),
@@ -165,7 +197,7 @@ pub fn clean(text: &str, remove_fillers: bool, spoken_commands: bool) -> String 
         i += 1;
     }
     if !changed {
-        return text.to_string();
+        return (text.to_string(), None);
     }
 
     let mut result = String::new();
@@ -185,7 +217,7 @@ pub fn clean(text: &str, remove_fillers: bool, spoken_commands: bool) -> String 
             }
         }
     }
-    result
+    (result, action)
 }
 
 #[cfg(test)]
@@ -248,6 +280,44 @@ mod tests {
         ] {
             assert_eq!(both(t), t);
         }
+    }
+
+    fn keys(t: &str) -> (String, Option<KeyAction>) {
+        clean_with_action(t, true, true)
+    }
+
+    #[test]
+    fn key_phrase_at_the_end_becomes_an_action() {
+        use KeyAction::{Enter, Tab};
+        assert_eq!(keys("Sounds good. Press enter."), ("Sounds good.".into(), Some(Enter)));
+        assert_eq!(keys("git status, press Enter"), ("git status".into(), Some(Enter)));
+        assert_eq!(keys("First name; press tab!"), ("First name".into(), Some(Tab)));
+        assert_eq!(keys("Done. New line. Press enter."), ("Done.\n".into(), Some(Enter)));
+        assert_eq!(keys("Press enter."), (String::new(), Some(Enter)));
+    }
+
+    #[test]
+    fn key_phrase_elsewhere_stays_as_text() {
+        for t in [
+            "Press enter to continue.",
+            "You press enter twice.",
+            "Then you press enter.",
+            "Wait. Press enter. Then wait.",
+            "Press, enter.",
+        ] {
+            assert_eq!(keys(t), (t.into(), None));
+        }
+    }
+
+    #[test]
+    fn only_the_last_key_phrase_is_an_action() {
+        assert_eq!(keys("Bob. Press tab. Press enter."), ("Bob. Press tab.".into(), Some(KeyAction::Enter)));
+    }
+
+    #[test]
+    fn no_key_action_with_commands_off() {
+        let t = "Sounds good. Press enter.";
+        assert_eq!(clean_with_action(t, true, false), (t.into(), None));
     }
 
     #[test]

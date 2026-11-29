@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
+use crate::cleanup::KeyAction;
 use crate::style::{self, Style};
 use crate::{audio, cleanup, snippet, vocab, Engine, SAMPLE_RATE};
 
@@ -37,6 +38,9 @@ pub struct Trace {
     pub transcript: String,
     /// The output is a snippet's saved text, which must not be kept on disk.
     pub snippet: bool,
+    /// The key the dictation asked for at its end. Set even when no text is
+    /// left to paste.
+    pub action: Option<KeyAction>,
 }
 
 /// How long each stage took. Never holds transcript text.
@@ -167,20 +171,22 @@ pub(crate) fn run_with(
     trace.speech = speech;
     trace.transcript = text.clone();
     trace.snippet = snippet::find(&text, opts.snippets).is_some();
-    Ok(shape(&text, opts, t))
+    Ok(shape(&text, opts, t, &mut trace.action))
 }
 
 /// Turns the model's transcript into the text to paste: a snippet when the
 /// whole dictation is its cue, otherwise cleanup, style and vocabulary.
-/// `None` when nothing is left.
-pub fn shape(transcript: &str, opts: &Options, t: &mut Timings) -> Option<String> {
+/// `None` when nothing is left. `action` gets the key cleanup took from the
+/// end of the transcript; a snippet leaves it unset.
+pub fn shape(transcript: &str, opts: &Options, t: &mut Timings, action: &mut Option<KeyAction>) -> Option<String> {
     // Matched on the raw transcript; the saved text skips everything below.
     if let Some(saved) = snippet::find(transcript, opts.snippets) {
         return Some(saved.to_string());
     }
 
     let clock = Instant::now();
-    let text = cleanup::clean(transcript, opts.remove_fillers, opts.spoken_commands);
+    let (text, key) = cleanup::clean_with_action(transcript, opts.remove_fillers, opts.spoken_commands);
+    *action = key;
     t.cleanup = clock.elapsed();
     if text.trim().is_empty() {
         return None;
@@ -202,10 +208,31 @@ mod tests {
     use super::*;
 
     fn run(said: &str, style: Option<Style>) -> Option<String> {
+        run_keyed(said, style).0
+    }
+
+    fn run_keyed(said: &str, style: Option<Style>) -> (Option<String>, Option<KeyAction>) {
         let snippets = [snippet::Snippet { cue: "my address".into(), text: "12 high st,\nLeeds".into() }];
         let rules = [vocab::Rule { heard: "leeds".into(), written: "LEEDS".into() }];
         let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &snippets, style };
-        shape(said, &opts, &mut Timings::default())
+        let mut action = None;
+        let text = shape(said, &opts, &mut Timings::default(), &mut action);
+        (text, action)
+    }
+
+    #[test]
+    fn only_a_key_phrase_pastes_nothing_and_keeps_the_action() {
+        assert_eq!(run_keyed("Press enter.", None), (None, Some(KeyAction::Enter)));
+    }
+
+    #[test]
+    fn a_snippet_yields_no_key_action() {
+        // Even a cue that is itself a key phrase pastes the snippet only.
+        let snippets = [snippet::Snippet { cue: "press enter".into(), text: "saved".into() }];
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &snippets, style: None };
+        let mut action = None;
+        let text = shape("Press enter.", &opts, &mut Timings::default(), &mut action);
+        assert_eq!((text.as_deref(), action), (Some("saved"), None));
     }
 
     #[test]

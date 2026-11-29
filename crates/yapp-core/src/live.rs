@@ -5,7 +5,8 @@
 //! quiet points (the same cutting as [`file::chunks`]) and sends each to the
 //! model. At release [`Live::finish`] transcribes only what is left, joins the
 //! chunk texts and runs cleanup, style and vocabulary once on the whole text,
-//! so "scratch that", "new line" and capitals work across chunk boundaries.
+//! so "scratch that", "new line" and capitals work across chunk boundaries, and a
+//! key phrase counts only at the end of the whole dictation.
 //! A recording too short to hold a finished chunk goes through
 //! [`pipeline::run_traced`]'s path unchanged.
 
@@ -162,7 +163,7 @@ impl Live {
         trace.speech = speech;
         trace.transcript = text.clone();
         trace.snippet = snippet::find(&text, opts.snippets).is_some();
-        Ok(pipeline::shape(&text, opts, t))
+        Ok(pipeline::shape(&text, opts, t, &mut trace.action))
     }
 }
 
@@ -198,6 +199,7 @@ pub fn on_engine<E: DerefMut<Target = Engine>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cleanup;
 
     const RATE: u32 = 48_000;
 
@@ -275,6 +277,10 @@ mod tests {
     }
 
     fn finish_with(texts: &[&str]) -> Option<String> {
+        finish_traced(texts).0
+    }
+
+    fn finish_traced(texts: &[&str]) -> (Option<String>, Trace) {
         // Speech with pauses, long enough for two finished chunks.
         let a = audio(&[(true, 14.0), (false, 1.0), (true, 14.0), (false, 1.0), (true, 10.0)]);
         let live = record(&a, texts);
@@ -282,7 +288,15 @@ mod tests {
         let rest = texts[done..].iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut rest = rest.into_iter();
         let (mut t, mut trace) = (Timings::default(), Trace::default());
-        live.finish(&a, &opts(), |_, _| Ok(rest.next().unwrap_or_default()), &mut t, &mut trace).unwrap()
+        let out = live.finish(&a, &opts(), |_, _| Ok(rest.next().unwrap_or_default()), &mut t, &mut trace).unwrap();
+        (out, trace)
+    }
+
+    #[test]
+    fn a_key_phrase_counts_only_at_the_end_of_the_joined_text() {
+        let (out, trace) = finish_traced(&["Type the name. Press enter.", "Then wait.", "Press tab."]);
+        assert_eq!(out.as_deref(), Some("Type the name. Press enter. Then wait."));
+        assert_eq!(trace.action, Some(cleanup::KeyAction::Tab));
     }
 
     #[test]

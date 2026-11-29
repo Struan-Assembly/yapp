@@ -29,7 +29,8 @@ fn main() -> anyhow::Result<()> {
     let took = t1.elapsed().as_secs_f32();
     println!("audio: {secs:.2}s, transcribe: {took:.2}s ({:.1}x realtime)", secs / took);
     println!("{text}");
-    println!("cleaned: {:?}", yapp_core::cleanup::clean(&text, true, true));
+    let (cleaned, action) = yapp_core::cleanup::clean_with_action(&text, true, true);
+    println!("cleaned: {cleaned:?}, key: {action:?}");
     if !rules.is_empty() {
         println!("with vocabulary: {}", yapp_core::vocab::apply(&text, &rules));
     }
