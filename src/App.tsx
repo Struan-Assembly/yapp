@@ -343,6 +343,8 @@ export function App() {
                   keep={settings.keepHistory}
                   onTurnOn={() => openSetting("history")}
                   onError={setError}
+                  rules={settings.vocabulary}
+                  onAddRule={(rule) => save({ vocabulary: [rule, ...settings.vocabulary] })}
                 />
               </>
             )}
@@ -1163,6 +1165,114 @@ function dayLabel(at: number, now: number): string {
   return new Date(at).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
 }
 
+/** A history entry's text while the user corrects it. Esc cancels. */
+function Correction(props: { text: string; onSave: (text: string) => void; onCancel: () => void }) {
+  const [draft, setDraft] = useState(props.text);
+  const field = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = field.current;
+    el?.focus();
+    el?.setSelectionRange(el.value.length, el.value.length);
+  }, []);
+  // Tall enough for all of the text, so nothing is edited out of sight.
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [draft]);
+
+  return (
+    <div
+      className="correction"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.nativeEvent.isComposing) props.onCancel();
+      }}
+    >
+      <textarea
+        ref={field}
+        className="field"
+        aria-label="Dictation text"
+        rows={1}
+        spellCheck={false}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+      />
+      <div className="correction-actions">
+        <button className="btn" onClick={props.onCancel}>
+          Cancel
+        </button>
+        <button className="btn primary" disabled={!draft.trim()} onClick={() => props.onSave(draft)}>
+          Save
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Vocabulary rules suggested by a correction. None is saved until its Add.
+ * What to write can be changed first: a proposal drops the punctuation at a
+ * word's edges, as in "C#". */
+function Proposals(props: {
+  proposed: VocabRule[];
+  rules: VocabRule[];
+  onEdit: (heard: string, written: string) => void;
+  onAdd: (rule: VocabRule) => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="proposals" role="group" aria-label="Proposed words">
+      <div className="proposals-head">
+        <span>Add to Vocabulary?</span>
+        <button className="link" onClick={props.onDismiss}>
+          Dismiss
+        </button>
+      </div>
+      <ul>
+        {props.proposed.map((p) => {
+          // A proposed `heard` had no rule, so one that exists now was added.
+          const saved = props.rules.find((r) => r.heard.toLowerCase() === p.heard.toLowerCase());
+          const add = () => {
+            if (p.written.trim()) props.onAdd({ heard: p.heard, written: p.written.trim() });
+          };
+          return (
+            <li key={p.heard}>
+              <span className="proposal-heard">{p.heard}</span>
+              <Arrow />
+              {saved ? (
+                <>
+                  <span className="proposal-written">{saved.written}</span>
+                  <span className="proposal-added" role="status">
+                    <Tick />
+                    Added
+                  </span>
+                </>
+              ) : (
+                <>
+                  <input
+                    className="field proposal-written"
+                    aria-label={`Write ${p.heard} as`}
+                    spellCheck={false}
+                    value={p.written}
+                    onChange={(e) => props.onEdit(p.heard, e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) add();
+                    }}
+                  />
+                  <button className="btn" disabled={!p.written.trim()} onClick={add}>
+                    Add
+                  </button>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 /** A dictation clamped to three lines, with a toggle only when that cuts text. */
 function EntryText({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -1194,14 +1304,22 @@ function EntryText({ text }: { text: string }) {
   );
 }
 
-/** Recent dictations of this session, grouped by day, to copy or delete one. */
+/** Recent dictations of this session, grouped by day, to copy, correct or
+ * delete one. */
 function History(props: {
   entries: HistoryEntry[];
   keep: boolean;
   onTurnOn: () => void;
   onError: (e: string) => void;
+  rules: VocabRule[];
+  onAddRule: (rule: VocabRule) => void;
 }) {
   const [now, setNow] = useState(Date.now());
+  const [editing, setEditing] = useState<number | null>(null);
+  // Rules proposed under each corrected row, until dismissed or Home is left.
+  const [proposed, setProposed] = useState<Record<number, VocabRule[]>>({});
+  // The row whose Correct button takes the focus back when its editor closes.
+  const refocus = useRef<number | null>(null);
   const [copied, setCopied] = useState<number | null>(null);
   const [askClear, setAskClear] = useState(false);
   const clearLink = useRef<HTMLButtonElement>(null);
@@ -1240,6 +1358,19 @@ function History(props: {
       .copyHistoryItem(at)
       .then(() => setCopied(at))
       .catch((e) => props.onError(String(e)));
+
+  const closeEditor = () => {
+    refocus.current = editing;
+    setEditing(null);
+  };
+  const correct = (at: number, original: string, text: string) => {
+    closeEditor();
+    if (text === original) return;
+    api
+      .correctHistoryItem(at, text)
+      .then((rules) => setProposed((p) => ({ ...p, [at]: rules })))
+      .catch((e) => props.onError(String(e)));
+  };
 
   const days: { label: string; entries: HistoryEntry[] }[] = [];
   for (const e of props.entries) {
@@ -1306,49 +1437,91 @@ function History(props: {
               {d.entries.map((e) => (
                 <li className="history" key={e.at}>
                   <time dateTime={new Date(e.at).toISOString()}>{clock(e.at)}</time>
-                  <EntryText text={e.text} />
-                  <button
-                    className={`copy ${copied === e.at ? "done" : ""}`}
-                    aria-label="Copy"
-                    title="Copy"
-                    onClick={() => copy(e.at)}
-                  >
-                    {copied === e.at ? (
-                      <>
-                        <Tick />
-                        Copied
-                      </>
-                    ) : (
-                      <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true">
-                        <rect
-                          x="5"
-                          y="5"
-                          width="8"
-                          height="8"
-                          rx="1.8"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                        />
-                        <path
-                          d="M10 3.2A1.8 1.8 0 0 0 8.2 2H3.8A1.8 1.8 0 0 0 2 3.8v4.4A1.8 1.8 0 0 0 3.2 10"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                        />
-                      </svg>
-                    )}
-                  </button>
-                  <button
-                    className="copy delete"
-                    aria-label="Delete"
-                    title="Delete"
-                    onClick={() => api.deleteHistoryItem(e.at).catch((err) => props.onError(String(err)))}
-                  >
-                    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                      <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                    </svg>
-                  </button>
+                  {editing === e.at ? (
+                    <Correction text={e.text} onSave={(text) => correct(e.at, e.text, text)} onCancel={closeEditor} />
+                  ) : (
+                    <>
+                      <EntryText text={e.text} />
+                      <button
+                        className={`copy ${copied === e.at ? "done" : ""}`}
+                        aria-label="Copy"
+                        title="Copy"
+                        onClick={() => copy(e.at)}
+                      >
+                        {copied === e.at ? (
+                          <>
+                            <Tick />
+                            Copied
+                          </>
+                        ) : (
+                          <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true">
+                            <rect
+                              x="5"
+                              y="5"
+                              width="8"
+                              height="8"
+                              rx="1.8"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.4"
+                            />
+                            <path
+                              d="M10 3.2A1.8 1.8 0 0 0 8.2 2H3.8A1.8 1.8 0 0 0 2 3.8v4.4A1.8 1.8 0 0 0 3.2 10"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.4"
+                            />
+                          </svg>
+                        )}
+                      </button>
+                      <button
+                        ref={(el) => {
+                          if (el && refocus.current === e.at) {
+                            refocus.current = null;
+                            el.focus();
+                          }
+                        }}
+                        className="copy correct"
+                        aria-label="Correct"
+                        title="Correct"
+                        onClick={() => setEditing(e.at)}
+                      >
+                        <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true">
+                          <path
+                            d="M9.8 2.7a1.5 1.5 0 0 1 2.1 0l.4.4a1.5 1.5 0 0 1 0 2.1L5.5 12l-3 .5.5-3z"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                      <button
+                        className="copy delete"
+                        aria-label="Delete"
+                        title="Delete"
+                        onClick={() => api.deleteHistoryItem(e.at).catch((err) => props.onError(String(err)))}
+                      >
+                        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                          <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                        </svg>
+                      </button>
+                    </>
+                  )}
+                  {proposed[e.at]?.length > 0 && editing !== e.at && (
+                    <Proposals
+                      proposed={proposed[e.at]}
+                      rules={props.rules}
+                      onEdit={(heard, written) =>
+                        setProposed((all) => ({
+                          ...all,
+                          [e.at]: all[e.at].map((r) => (r.heard === heard ? { heard, written } : r)),
+                        }))
+                      }
+                      onAdd={props.onAddRule}
+                      onDismiss={() => setProposed(({ [e.at]: _, ...rest }) => rest)}
+                    />
+                  )}
                 </li>
               ))}
             </ul>

@@ -1,0 +1,24 @@
+# Correct a dictation on Home, add the proposed rules (one after editing it,
+# since a proposal drops edge punctuation such as the # in C#), see them on
+# Vocabulary. Start with --seed-history. The first Correct is the newest row.
+waitfor Clear history
+click Correct
+waitfor Dictation text
+type Dictation text=Thanks for the quick TurnAround on this, it looks C#.
+wait 300
+shot mac-correct-editing
+click Save
+waitfor Dismiss
+wait 500
+shot mac-correct-proposals
+click Add
+wait 500
+type Write great as=C#
+wait 300
+shot mac-correct-added
+click Add
+wait 500
+click Vocabulary
+waitfor Write it as
+wait 500
+shot mac-correct-vocabulary

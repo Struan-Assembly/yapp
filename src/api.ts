@@ -146,6 +146,8 @@ export const api = {
   platform: () => invoke<string>("platform"),
   getHistory: () => invoke<HistoryEntry[]>("get_history"),
   copyHistoryItem: (at: number) => invoke<void>("copy_history_item", { at }),
+  /** Replaces an entry's text in memory; returns the rules it suggests. */
+  correctHistoryItem: (at: number, text: string) => invoke<VocabRule[]>("correct_history_item", { at, text }),
   deleteHistoryItem: (at: number) => invoke<void>("delete_history_item", { at }),
   clearHistory: () => invoke<void>("clear_history"),
   currentProblem: () => invoke<Problem | null>("current_problem"),

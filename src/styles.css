@@ -1041,6 +1041,7 @@ select {
 
 .history {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 14px;
   padding: 10px;
@@ -1125,8 +1126,103 @@ select {
   color: var(--teal-ink);
 }
 
+.history .correct,
 .history .delete {
   margin-left: -10px;
+}
+
+/* A row being corrected, and the words its correction proposes. */
+.correction {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.correction textarea {
+  display: block;
+  height: auto;
+  padding: 6px 10px;
+  line-height: 1.45;
+  resize: none;
+  overflow: hidden;
+}
+
+.correction-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* On its own line under the row, lined up with the text. */
+.proposals {
+  flex-basis: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-left: 70px;
+  font-size: var(--fs-small);
+}
+
+.proposals-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.proposals ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.proposals li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+}
+
+.proposals .arrow {
+  flex: none;
+  color: var(--faint);
+}
+
+.proposal-heard,
+.proposal-written {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.proposal-heard {
+  color: var(--muted);
+}
+
+.proposal-written {
+  color: var(--ink);
+  font-weight: var(--fw-strong);
+}
+
+.proposals input.proposal-written {
+  flex: 0 1 180px;
+  height: 26px;
+  font-size: var(--fs-small);
+  font-weight: var(--fw-strong);
+}
+
+.proposals li > :last-child {
+  flex: none;
+  margin-left: auto;
+}
+
+.proposal-added {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--teal-ink);
+  font-weight: var(--fw-strong);
 }
 
 /* Transcribe: a drop zone, then progress, then the transcript to copy or save. */

@@ -1,0 +1,14 @@
+# Correct a dictation on Home and show the proposed rules. Start with
+# --seed-history. The first Correct is the newest row.
+waitfor Download
+waitfor Clear history
+click Correct
+waitfor Dictation text
+click Dictation text
+key ctrl+a
+keys Thanks for the quick TurnAround on this, it looks grand.
+wait 300
+click Save
+waitfor Dismiss
+wait 800
+shot win-correct-proposals

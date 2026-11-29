@@ -13,6 +13,9 @@ pub struct Entry {
     pub text: String,
     /// When it was delivered, in unix milliseconds.
     pub at: u64,
+    /// The text as dictated, once the user has corrected it.
+    #[serde(skip)]
+    pub dictated: Option<String>,
 }
 
 #[derive(Default)]
@@ -27,7 +30,7 @@ impl History {
         if text.trim().is_empty() {
             return false;
         }
-        self.entries.push_front(Entry { text: text.to_string(), at });
+        self.entries.push_front(Entry { text: text.to_string(), at, dictated: None });
         self.entries.truncate(CAP);
         true
     }
@@ -37,6 +40,15 @@ impl History {
         let before = self.entries.len();
         self.entries.retain(|e| e.at != at);
         self.entries.len() != before
+    }
+
+    /// Replaces the text of the entry delivered at `at`, which keeps its place
+    /// and time. Returns the text as first dictated, however often it has been
+    /// corrected since, or None when the entry was gone.
+    pub fn replace(&mut self, at: u64, text: &str) -> Option<String> {
+        let entry = self.entries.iter_mut().find(|e| e.at == at)?;
+        let previous = std::mem::replace(&mut entry.text, text.to_string());
+        Some(entry.dictated.get_or_insert(previous).clone())
     }
 
     pub fn clear(&mut self) {
@@ -90,7 +102,7 @@ mod tests {
         let mut h = History::default();
         h.push("first", 1);
         h.push("second", 2);
-        assert_eq!(h.entries()[0], Entry { text: "second".into(), at: 2 });
+        assert_eq!(h.entries()[0], Entry { text: "second".into(), at: 2, dictated: None });
         assert_eq!(h.entries()[1].text, "first");
     }
 
@@ -122,6 +134,26 @@ mod tests {
         let texts: Vec<_> = h.entries().into_iter().map(|e| e.text).collect();
         assert_eq!(texts, ["third", "first"]);
         assert!(!h.remove(20));
+    }
+
+    #[test]
+    fn replacing_text_keeps_place_and_time() {
+        let mut h = History::default();
+        h.push("first", 10);
+        h.push("secnd", 20);
+        h.push("third", 30);
+        assert_eq!(h.replace(20, "second").as_deref(), Some("secnd"));
+        assert_eq!((h.entries()[1].text.as_str(), h.entries()[1].at), ("second", 20));
+        assert_eq!(h.entries().iter().map(|e| e.at).collect::<Vec<_>>(), [30, 20, 10]);
+        assert_eq!(h.replace(40, "gone"), None);
+    }
+
+    #[test]
+    fn a_second_correction_still_compares_with_what_was_dictated() {
+        let mut h = History::default();
+        h.push("ask jon", 10);
+        h.replace(10, "ask Jhon");
+        assert_eq!(h.replace(10, "ask John").as_deref(), Some("ask jon"));
     }
 
     #[test]

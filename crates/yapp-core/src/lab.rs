@@ -113,8 +113,10 @@ mod tests {
     use super::*;
     use crate::{audio, SAMPLE_RATE};
 
+    // Read when the test runs: checkouts that share a target folder can reuse a
+    // test binary built elsewhere, and a compiled-in path points there.
     fn testdata() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/clips")
+        Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("testdata/clips")
     }
 
     /// The silence trim, on every starter clip, without the model: speech is

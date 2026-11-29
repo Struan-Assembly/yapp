@@ -155,6 +155,13 @@ fn copy_history_item(ctl: Ctl, at: u64) -> Result<(), String> {
     ctl.copy_history_item(at).map_err(|e| format!("{e:#}"))
 }
 
+/// Replaces an entry's text with the user's correction and returns the
+/// vocabulary rules it suggests. Nothing is saved.
+#[tauri::command]
+fn correct_history_item(ctl: Ctl, at: u64, text: String) -> Result<Vec<settings::VocabRule>, String> {
+    ctl.correct_history_item(at, &text).map_err(|e| format!("{e:#}"))
+}
+
 #[tauri::command]
 fn delete_history_item(ctl: Ctl, at: u64) {
     ctl.delete_history_item(at);
@@ -439,6 +446,7 @@ pub fn run() {
             lab_run,
             get_history,
             copy_history_item,
+            correct_history_item,
             delete_history_item,
             clear_history,
             file_job,

@@ -16,7 +16,7 @@ use crate::history::{Entry, History};
 use crate::hotkey::{Health, Hotkey, HotkeyEvent};
 use crate::problem::{self, Problem};
 use crate::recorder::{MicHealth, Recorder, Recording};
-use crate::settings::{self, Mode, Output, Settings};
+use crate::settings::{self, Mode, Output, Settings, VocabRule};
 use crate::system_events::{self, SystemEvent};
 use crate::tray::Tray;
 use crate::{apps, lab, models, paste, permissions, sound};
@@ -854,6 +854,24 @@ impl Controller {
             .ok_or_else(|| anyhow::anyhow!("That dictation is no longer in the history."))?;
         self.app.clipboard().write_text(text)?;
         Ok(())
+    }
+
+    /// Replaces one entry's text with the user's correction, in memory only,
+    /// and returns the vocabulary rules that would have made it. Never logs
+    /// either text.
+    pub fn correct_history_item(&self, at: u64, text: &str) -> anyhow::Result<Vec<VocabRule>> {
+        anyhow::ensure!(!text.trim().is_empty(), "A dictation can't be left empty.");
+        let dictated = self
+            .history
+            .lock()
+            .unwrap()
+            .replace(at, text)
+            .ok_or_else(|| anyhow::anyhow!("That dictation is no longer in the history."))?;
+        self.history_changed();
+        let rules: Vec<_> = self.settings.lock().unwrap().vocabulary.iter().map(Into::into).collect();
+        let proposed = yapp_core::vocab::propose(&dictated, text, &rules);
+        log::info!("history: corrected a dictation, {} rules proposed", proposed.len());
+        Ok(proposed.into_iter().map(|r| VocabRule { heard: r.heard, written: r.written }).collect())
     }
 
     fn history_changed(&self) {
