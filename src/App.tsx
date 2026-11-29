@@ -1206,7 +1206,7 @@ function History(props: {
         </div>
       )}
       {!props.keep ? (
-        <div className="card empty">
+        <div className="card notice">
           <p>History is off, so your dictations aren't kept.</p>
           <button className="link" onClick={props.onTurnOn}>
             Turn on Keep history in Settings
@@ -1588,7 +1588,7 @@ function Transcribe(props: { modelInstalled: boolean; onGoHome: () => void; onEr
   if (!props.modelInstalled && job.state !== "done") {
     return (
       <section className="group">
-        <div className="card empty">
+        <div className="card notice">
           <p>Transcribing needs the speech model. Download it on Home, then come back.</p>
           <button className="link" onClick={props.onGoHome}>
             Download on Home

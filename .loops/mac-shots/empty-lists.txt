@@ -1,0 +1,20 @@
+# Empty list states on Vocabulary, Snippets and Styles, then Vocabulary with one word.
+waitfor Get started
+click Vocabulary
+waitfor Write it as
+shot mac-vocabulary-empty
+click Snippets
+waitfor Paste this
+shot mac-snippets-empty
+click Styles
+waitfor How each style writes
+shot mac-styles-empty
+click Vocabulary
+waitfor Write it as
+click Yapp hears
+keys open ai
+key tab
+keys OpenAI
+key return
+wait 500
+shot mac-vocabulary-one

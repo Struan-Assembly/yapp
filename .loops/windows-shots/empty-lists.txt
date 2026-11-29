@@ -1,0 +1,11 @@
+# Windows: empty Vocabulary and Snippets.
+waitfor Snippets
+wait 1000
+click Vocabulary
+waitfor Write it as
+wait 500
+shot win-vocabulary-empty
+click Snippets
+waitfor Paste this
+wait 500
+shot win-snippets-empty

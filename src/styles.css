@@ -999,18 +999,28 @@ select {
 
 .card.empty {
   padding: 14px;
+  background: transparent;
+  box-shadow: none;
+  border: 1px dashed color-mix(in srgb, var(--faint) 55%, transparent);
+}
+
+.card.empty,
+.card.notice {
+  padding: 14px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
 }
 
-.card.empty p {
+.card.empty p,
+.card.notice p {
   margin: 0;
   color: var(--muted);
 }
 
-.card.empty .link {
+.card.empty .link,
+.card.notice .link {
   margin-left: -4px;
 }
 
