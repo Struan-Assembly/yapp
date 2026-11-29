@@ -28,8 +28,7 @@ pub fn apply_with(text: &str, rules: &[Rule], capitalise: bool) -> String {
     let rules: Vec<(Vec<String>, &str)> = rules
         .iter()
         .map(|r| {
-            let words = r.heard.split_whitespace().map(|w| core(w).to_lowercase()).filter(|w| !w.is_empty());
-            (words.collect::<Vec<_>>(), r.written.trim())
+            (key(&r.heard), r.written.trim())
         })
         .filter(|(words, written)| !words.is_empty() && !written.is_empty())
         .collect();
@@ -82,6 +81,76 @@ pub fn apply_with(text: &str, rules: &[Rule], capitalise: bool) -> String {
     }
     out.push_str(&text[pos..]);
     out
+}
+
+/// The longest span, in words, that `propose` turns into a rule, on each side.
+const MAX_SPAN: usize = 4;
+
+/// Rules that would turn `original` into the user's `corrected` text: one per
+/// span of up to `MAX_SPAN` words replaced by up to `MAX_SPAN` others, in text
+/// order. Words are compared without the punctuation around them but with their
+/// capitals, so a capitals-only fix counts. Insertions and deletions give
+/// nothing. Nothing is proposed for a `heard` that is already a rule's `heard`
+/// or `written` (ignoring case): that rule is the one to edit. Nor for a span
+/// with punctuation or a lone dash between its words, which `apply` would never
+/// match.
+pub fn propose(original: &str, corrected: &str, existing: &[Rule]) -> Vec<Rule> {
+    let tokens = tokenize(original);
+    let lower: Vec<String> = tokens.iter().map(|t| core(&original[t.clone()]).to_lowercase()).collect();
+    // Only tokens that hold a word are compared; a lone dash is punctuation.
+    // `at` is each compared word's place among all the tokens.
+    let at: Vec<usize> = (0..tokens.len()).filter(|&t| !lower[t].is_empty()).collect();
+    let old: Vec<&str> = at.iter().map(|&t| &original[tokens[t].clone()]).collect();
+    let new: Vec<&str> =
+        tokenize(corrected).into_iter().map(|t| &corrected[t]).filter(|t| !core(t).is_empty()).collect();
+
+    // common[i][j]: length of the longest common word sequence of old[i..] and new[j..].
+    let mut common = vec![vec![0u32; new.len() + 1]; old.len() + 1];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            common[i][j] = if core(old[i]) == core(new[j]) {
+                common[i + 1][j + 1] + 1
+            } else {
+                common[i + 1][j].max(common[i][j + 1])
+            };
+        }
+    }
+
+    let mut seen: Vec<Vec<String>> = existing.iter().flat_map(|r| [key(&r.heard), key(&r.written)]).collect();
+    let mut proposed = Vec::new();
+    // Walk both texts; the words between two kept ones are a changed span.
+    let (mut i, mut j, mut from_i, mut from_j) = (0, 0, 0, 0);
+    loop {
+        let kept = i < old.len() && j < new.len() && core(old[i]) == core(new[j]);
+        let end = i == old.len() && j == new.len();
+        if kept || end {
+            let span = 1..=MAX_SPAN;
+            if span.contains(&(i - from_i)) && span.contains(&(j - from_j)) {
+                let heard = core(&old[from_i..i].join(" ")).to_string();
+                let written = core(&new[from_j..j].join(" ")).to_string();
+                let heard_key = key(&heard);
+                if matches(original, &tokens, &lower, at[from_i], &heard_key) && !seen.contains(&heard_key) {
+                    seen.push(heard_key);
+                    proposed.push(Rule { heard, written });
+                }
+            }
+            if end {
+                return proposed;
+            }
+            i += 1;
+            j += 1;
+            (from_i, from_j) = (i, j);
+        } else if j == new.len() || (i < old.len() && common[i + 1][j] >= common[i][j + 1]) {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+}
+
+/// A phrase as rules compare it: its words without punctuation, in lowercase.
+fn key(phrase: &str) -> Vec<String> {
+    phrase.split_whitespace().map(|w| core(w).to_lowercase()).filter(|w| !w.is_empty()).collect()
 }
 
 /// Whether the rule's words match the tokens from `start`. Punctuation may sit
@@ -211,5 +280,66 @@ mod tests {
         let text = "Nothing  to change here.";
         assert_eq!(apply(text, &[]), text);
         assert_eq!(apply(text, &rules(&[("", "x"), ("here", "")])), text);
+    }
+
+    #[test]
+    fn proposes_a_one_word_fix_without_the_punctuation_next_to_it() {
+        assert_eq!(propose("Ask (jon), please.", "Ask (John), please.", &[]), rules(&[("jon", "John")]));
+    }
+
+    #[test]
+    fn proposes_a_phrase_fix() {
+        assert_eq!(propose("I use open ai daily", "I use OpenAI daily", &[]), rules(&[("open ai", "OpenAI")]));
+    }
+
+    #[test]
+    fn proposes_a_capitals_only_fix() {
+        assert_eq!(propose("push to github now", "push to GitHub now", &[]), rules(&[("github", "GitHub")]));
+    }
+
+    #[test]
+    fn proposes_nothing_for_a_punctuation_change() {
+        assert_eq!(propose("well it works - mostly", "Well, it works mostly!", &[]), rules(&[("well", "Well")]));
+        assert_eq!(propose("well it works - mostly", "well, it works mostly!", &[]), []);
+    }
+
+    #[test]
+    fn proposes_nothing_for_an_insertion_or_deletion() {
+        assert_eq!(propose("send the file", "send me the file", &[]), []);
+        assert_eq!(propose("send me the file", "send the file", &[]), []);
+    }
+
+    #[test]
+    fn proposes_only_spans_of_up_to_four_words() {
+        assert_eq!(propose("x a b c d y", "x e f g h y", &[]), rules(&[("a b c d", "e f g h")]));
+        assert_eq!(propose("x a b c d e y", "x f y", &[]), []);
+        assert_eq!(propose("x a y", "x b c d e f y", &[]), []);
+    }
+
+    #[test]
+    fn proposes_no_rule_that_could_not_match_the_original() {
+        assert_eq!(propose("ask jon, smyth today", "ask John Smith today", &[]), []);
+        assert_eq!(propose("use get - hub now", "use GitHub now", &[]), []);
+    }
+
+    #[test]
+    fn skips_what_an_existing_rule_covers() {
+        let existing = rules(&[("Sequel", "SQL"), ("git hub", "Github")]);
+        assert_eq!(propose("a sequel b", "a Postgres b", &existing), []);
+        assert_eq!(propose("on github today", "on GitHub today", &existing), []);
+    }
+
+    #[test]
+    fn proposes_each_fix_once_in_text_order() {
+        assert_eq!(
+            propose("jon uses get hub and Jon likes it", "John uses GitHub and John likes it", &[]),
+            rules(&[("jon", "John"), ("get hub", "GitHub")])
+        );
+    }
+
+    #[test]
+    fn proposes_nothing_for_equal_or_empty_texts() {
+        assert_eq!(propose("same text", "same text", &[]), []);
+        assert_eq!(propose("some text", "", &[]), []);
     }
 }
