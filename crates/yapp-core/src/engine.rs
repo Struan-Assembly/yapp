@@ -59,7 +59,7 @@ impl Engine {
                 bail!("model file missing: {f}");
             }
         }
-        let env = ort::init().with_name("yapp").build().map_err(ort_err)?;
+        let env = crate::ort_env()?;
         let threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)

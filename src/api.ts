@@ -22,6 +22,7 @@ export interface Settings {
   snippets: Snippet[];
   keepHistory: boolean;
   removeFillers: boolean;
+  tidy: boolean;
   spokenCommands: boolean;
   matchAppStyle: boolean;
   /** Styles picked for apps, over the built-in ones. */
@@ -93,6 +94,8 @@ export interface Snippet {
 
 export interface ModelStatus {
   installed: boolean;
+  tidyInstalled: boolean;
+  tidySize: number;
   loaded: boolean;
   downloading: boolean;
   downloaded: number;

@@ -220,7 +220,7 @@ mod tests {
     }
 
     fn opts() -> Options<'static> {
-        Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &[], style: None }
+        Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &[], style: None, tidy: None }
     }
 
     /// Feeds `recorded` to a live dictation the way the recorder grows,

@@ -437,6 +437,7 @@ export function App() {
                       checked={settings.removeFillers}
                       onChange={(removeFillers) => save({ removeFillers })}
                     />
+                    <TidyRow model={model} checked={settings.tidy} onChange={(tidy) => save({ tidy })} />
                     <ToggleRow
                       id="commands"
                       title="Spoken commands"
@@ -547,7 +548,7 @@ export function App() {
                     <path d="M3 5V3.6a2.5 2.5 0 0 1 5 0V5" fill="none" stroke="currentColor" strokeWidth="1.4" />
                   </svg>
                   <span>
-                    Everything you say stays on this computer. Speech model: Parakeet TDT 0.6B v3 by NVIDIA, CC BY 4.0.
+                    Everything you say stays on this computer. Speech model: Parakeet TDT 0.6B v3 by NVIDIA, CC BY 4.0. Tidy model: fine-tuned from ModernBERT-base by Answer.AI, Apache 2.0, with data from SODA, CC BY 4.0.
                   </span>
                 </footer>
               </>
@@ -908,6 +909,42 @@ function ToggleRow(props: {
         aria-labelledby={`${props.id}-label`}
         onClick={() => props.onChange(!props.checked)}
       />
+    </div>
+  );
+}
+
+const TIDY_HINT = "Removes false starts, repeated words and what you corrected, like \u201cTuesday, no wait, Thursday\u201d. Runs on this computer.";
+
+/** The tidy switch, or its one-time download when the speech model was
+ * installed before the tidy model existed. */
+function TidyRow(props: { model: ModelStatus; checked: boolean; onChange: (v: boolean) => void }) {
+  const { model } = props;
+  if (!model.installed || model.tidyInstalled) {
+    return <ToggleRow id="tidy" title="Tidy speech" hint={TIDY_HINT} checked={props.checked} onChange={props.onChange} />;
+  }
+  const speech = model.total - model.tidySize;
+  const got = Math.max(0, model.downloaded - speech);
+  return (
+    <div className="row">
+      <div className="text">
+        <div className="title">Tidy speech</div>
+        <div className="hint">
+          {model.downloading
+            ? `${formatMB(got)} of ${formatMB(model.tidySize)}`
+            : model.error
+              ? model.error
+              : `${TIDY_HINT} Needs a one-time ${formatMB(model.tidySize)} download.`}
+        </div>
+      </div>
+      {model.downloading ? (
+        <button className="btn" onClick={() => api.cancelDownload()}>
+          Cancel
+        </button>
+      ) : (
+        <button className="btn" onClick={() => api.downloadModel()}>
+          {model.error ? "Try again" : "Download"}
+        </button>
+      )}
     </div>
   );
 }

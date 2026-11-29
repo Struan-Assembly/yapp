@@ -1,7 +1,7 @@
 //! Runs every marked test lab clip through the full pipeline and reports the
 //! word error rate per clip and in total.
 //!
-//! `cargo run --release -p yapp-core --example lab -- <model dir> <clips folder>`
+//! `cargo run --release -p yapp-core --example lab -- <model dir> <clips folder> [tidy model dir]`
 //!
 //! The clips folder is `crates/yapp-core/testdata/clips` or a folder saved by
 //! Yapp's Test lab. Clips without `expected` are skipped. A clip whose
@@ -20,11 +20,12 @@ fn main() -> anyhow::Result<()> {
     }
     let mut engine = Engine::load(Path::new(&args[1]))?;
     let root = Path::new(&args[2]);
+    let tidy = args.get(3).map(|d| yapp_core::tidy::Tidy::load(Path::new(d))).transpose()?.map(std::sync::Mutex::new);
     let (mut errors, mut words, mut failed) = (0, 0, 0);
     println!("{:<28} {:>6} {:>7}  output", "clip", "WER", "speech");
     for (id, info) in lab::list(root) {
         let Some(expected) = info.expected.clone() else { continue };
-        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &[], style: info.style };
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &[], style: info.style, tidy: tidy.as_ref() };
         let (output, t) = lab::rerun(&root.join(&id), &opts, || Ok(&mut engine))?;
         let (e, w) = yapp_core::score::errors(&expected, output.as_deref().unwrap_or(""));
         let shown = output.as_deref().unwrap_or("(no speech)");

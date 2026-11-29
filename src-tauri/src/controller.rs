@@ -11,6 +11,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use yapp_core::cleanup::KeyAction;
 use yapp_core::live::{self, Live};
 use yapp_core::pipeline::{self, ms, Timings, Trace};
+use yapp_core::tidy::Tidy;
 use yapp_core::Engine;
 
 use crate::history::{Entry, History};
@@ -123,6 +124,10 @@ pub struct StatePayload {
 #[serde(rename_all = "camelCase")]
 pub struct ModelStatus {
     pub installed: bool,
+    /// The tidy model, which a speech model installed before it may lack.
+    pub tidy_installed: bool,
+    /// Bytes of the tidy model alone, for its own download.
+    pub tidy_size: u64,
     pub loaded: bool,
     pub downloading: bool,
     pub downloaded: u64,
@@ -172,6 +177,9 @@ pub struct Controller {
     started: Mutex<Option<Instant>>,
     recorder: Recorder,
     engine: Mutex<Option<Engine>>,
+    /// The tidy model once loaded. Its own lock, so tidying never waits on
+    /// the speech engine.
+    tidy: Mutex<Option<Arc<Mutex<Tidy>>>>,
     background: Mutex<Option<Background>>,
     model: Mutex<ModelStatus>,
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
@@ -190,6 +198,7 @@ impl Controller {
     pub fn new(app: AppHandle) -> Arc<Self> {
         let settings = settings::load(&config_dir(&app));
         let installed = models::is_installed(&data_dir(&app));
+        let tidy_installed = models::tidy_installed(&data_dir(&app));
         Arc::new(Self {
             app,
             settings: Mutex::new(settings),
@@ -197,9 +206,12 @@ impl Controller {
             started: Mutex::new(None),
             recorder: Recorder::new(),
             engine: Mutex::new(None),
+            tidy: Mutex::new(None),
             background: Mutex::new(None),
             model: Mutex::new(ModelStatus {
                 installed,
+                tidy_installed,
+                tidy_size: models::tidy_size(),
                 loaded: false,
                 downloading: false,
                 downloaded: 0,
@@ -563,7 +575,7 @@ impl Controller {
                 })
                 .filter(|l| l.rate() == recording.rate)
                 .unwrap_or_else(|| Live::new(recording.rate));
-            let (output, rules, snippets, remove_fillers, spoken_commands, style, save_clip) = {
+            let (output, rules, snippets, remove_fillers, spoken_commands, style, save_clip, use_tidy) = {
                 let s = this.settings.lock().unwrap();
                 (
                     s.output,
@@ -573,9 +585,18 @@ impl Controller {
                     s.spoken_commands,
                     s.style_for(app.as_ref().map(|a| a.id.as_str())),
                     s.save_recordings,
+                    s.tidy,
                 )
             };
-            let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules, snippets: &snippets, style };
+            let tidy = if use_tidy { this.tidy_model() } else { None };
+            let opts = pipeline::Options {
+                remove_fillers,
+                spoken_commands,
+                rules: &rules,
+                snippets: &snippets,
+                style,
+                tidy: tidy.as_deref(),
+            };
             // Release to here: the tail, stopping the recorder, the phase change and the thread start.
             let begun = released.elapsed();
             let mut t = Timings::default();
@@ -700,20 +721,29 @@ impl Controller {
     /// each clip's own style.
     pub fn lab_rerun(&self) -> anyhow::Result<Vec<lab::Rerun>> {
         let data = data_dir(&self.app);
-        let (rules, remove_fillers, spoken_commands) = {
+        let (rules, remove_fillers, spoken_commands, use_tidy) = {
             let s = self.settings.lock().unwrap();
             (
                 s.vocabulary.iter().map(Into::into).collect::<Vec<_>>(),
                 s.remove_fillers,
                 s.spoken_commands,
+                s.tidy,
             )
         };
+        let tidy = if use_tidy { self.tidy_model() } else { None };
         let mut out = Vec::new();
         for clip in lab::list(&data) {
             let Some(expected) = clip.info.expected.clone() else { continue };
             // Snippets are left out: the lab scores what the model heard, and
             // a snippet's text must not reach the clip list.
-            let opts = pipeline::Options { remove_fillers, spoken_commands, rules: &rules, snippets: &[], style: clip.info.style };
+            let opts = pipeline::Options {
+                remove_fillers,
+                spoken_commands,
+                rules: &rules,
+                snippets: &[],
+                style: clip.info.style,
+                tidy: tidy.as_deref(),
+            };
             let (output, _) = yapp_core::lab::rerun(&lab::dir(&data, &clip.id)?, &opts, || self.loaded_engine())?;
             let (errors, words) = yapp_core::score::errors(&expected, output.as_deref().unwrap_or(""));
             out.push(lab::Rerun { id: clip.id, output, errors, words });
@@ -761,6 +791,27 @@ impl Controller {
         Ok(LoadedEngine(guard))
     }
 
+    /// The tidy model, loading it first when it is installed and not loaded.
+    /// None when it is missing or fails to load; dictation then goes on
+    /// without it.
+    pub(crate) fn tidy_model(&self) -> Option<Arc<Mutex<Tidy>>> {
+        let mut guard = self.tidy.lock().unwrap();
+        if guard.is_none() && self.model.lock().unwrap().tidy_installed {
+            let clock = Instant::now();
+            match Tidy::load(&models::tidy_dir(&data_dir(&self.app))) {
+                Ok(t) => {
+                    log::info!("tidy: load {}", ms(clock.elapsed()));
+                    *guard = Some(Arc::new(Mutex::new(t)));
+                }
+                Err(e) => {
+                    log::warn!("tidy model failed to load: {e:#}");
+                    self.model.lock().unwrap().tidy_installed = false;
+                }
+            }
+        }
+        guard.clone()
+    }
+
     /// Loads the engine in the background if the model is installed.
     pub fn ensure_engine_async(self: &Arc<Self>) {
         {
@@ -790,6 +841,9 @@ impl Controller {
                 Err(e) => this.model.lock().unwrap().error = Some(format!("{e:#}")),
             }
             drop(guard);
+            if this.settings.lock().unwrap().tidy {
+                this.tidy_model();
+            }
             this.emit_model();
         });
     }
@@ -960,7 +1014,7 @@ impl Controller {
     pub fn start_download(self: &Arc<Self>) {
         {
             let mut m = self.model.lock().unwrap();
-            if m.downloading || m.installed {
+            if m.downloading || (m.installed && m.tidy_installed) {
                 return;
             }
             m.downloading = true;
@@ -982,9 +1036,11 @@ impl Controller {
             {
                 let mut m = this.model.lock().unwrap();
                 m.downloading = false;
+                // The speech model may be in place even when the tidy model failed.
+                m.installed = models::is_installed(&data_dir(&this.app));
+                m.tidy_installed = models::tidy_installed(&data_dir(&this.app));
                 match result {
-                    Ok(()) => m.installed = true,
-                    Err(models::DownloadError::Cancelled) => {}
+                    Ok(()) | Err(models::DownloadError::Cancelled) => {}
                     Err(e) => m.error = Some(e.to_string()),
                 }
             }

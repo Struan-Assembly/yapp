@@ -5,12 +5,14 @@
 
 use std::fmt;
 use std::ops::DerefMut;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
 use crate::cleanup::KeyAction;
 use crate::style::{self, Style};
+use crate::tidy::Tidy;
 use crate::{audio, cleanup, snippet, vocab, Engine, SAMPLE_RATE};
 
 /// Least speech, in milliseconds, that counts as a dictation.
@@ -27,6 +29,9 @@ pub struct Options<'a> {
     pub snippets: &'a [snippet::Snippet],
     /// How to shape the text for the app it goes into. None leaves it as transcribed.
     pub style: Option<Style>,
+    /// The tidy model, which removes false starts, repeats and corrected
+    /// words. None skips it.
+    pub tidy: Option<&'a Mutex<Tidy>>,
 }
 
 /// What a dictation produced along the way, for the test lab. Holds text and
@@ -62,6 +67,7 @@ pub struct Timings {
     pub encode: Duration,
     pub decode: Duration,
     pub cleanup: Duration,
+    pub tidy: Duration,
     pub vocab: Duration,
     /// Pieces of speech sent to the model, during the recording and after it.
     pub chunks: usize,
@@ -80,6 +86,7 @@ impl Timings {
             + self.encode
             + self.decode
             + self.cleanup
+            + self.tidy
             + self.vocab
     }
 }
@@ -88,7 +95,7 @@ impl fmt::Display for Timings {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "audio {:.2}s, loudest {:.0}dB, speech {:.2}s, chunks {}, background {}, resample {}, trim {}, engine {}, preprocess {}, encode {}, decode {}, cleanup {}, vocab {}",
+            "audio {:.2}s, loudest {:.0}dB, speech {:.2}s, chunks {}, background {}, resample {}, trim {}, engine {}, preprocess {}, encode {}, decode {}, cleanup {}, tidy {}, vocab {}",
             self.audio.as_secs_f32(),
             self.loudest_db,
             self.speech.as_secs_f32(),
@@ -101,6 +108,7 @@ impl fmt::Display for Timings {
             ms(self.encode),
             ms(self.decode),
             ms(self.cleanup),
+            ms(self.tidy),
             ms(self.vocab),
         )
     }
@@ -194,6 +202,14 @@ pub fn shape(transcript: &str, opts: &Options, t: &mut Timings, action: &mut Opt
     if text.trim().is_empty() {
         return None;
     }
+    // After the filler and command rules, so line breaks are already in
+    // place; the model tidies each line. On any failure the text stays as is.
+    let clock = Instant::now();
+    let text = match opts.tidy.and_then(|m| m.lock().ok()) {
+        Some(mut tidy) => tidy.run(&text).unwrap_or(text),
+        None => text,
+    };
+    t.tidy = clock.elapsed();
     // Style comes before vocabulary, so a name written with capitals is
     // never lowercased by the plain style.
     let text = match opts.style {
@@ -217,7 +233,7 @@ mod tests {
     fn run_keyed(said: &str, style: Option<Style>) -> (Option<String>, Option<KeyAction>) {
         let snippets = [snippet::Snippet { cue: "my address".into(), text: "12 high st,\nLeeds".into() }];
         let rules = [vocab::Rule { heard: "leeds".into(), written: "LEEDS".into() }];
-        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &snippets, style };
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &snippets, style, tidy: None };
         let mut action = None;
         let text = shape(said, &opts, &mut Timings::default(), &mut action);
         (text, action)
@@ -232,7 +248,7 @@ mod tests {
     fn a_snippet_yields_no_key_action() {
         // Even a cue that is itself a key phrase pastes the snippet only.
         let snippets = [snippet::Snippet { cue: "press enter".into(), text: "saved".into() }];
-        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &snippets, style: None };
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &snippets, style: None, tidy: None };
         let mut action = None;
         let text = shape("Press enter.", &opts, &mut Timings::default(), &mut action);
         assert_eq!((text.as_deref(), action), (Some("saved"), None));

@@ -1,0 +1,100 @@
+{"in": "Um, so I think we should, uh, meet on Tuesday, no wait, Thursday at 3.", "out": "So I think we should meet on Thursday at 3."}
+{"in": "Can you send me the, the deck before the call tomorrow?", "out": "Can you send me the deck before the call tomorrow?"}
+{"in": "I was going to, I wanted to ask if you're free for lunch.", "out": "I wanted to ask if you're free for lunch."}
+{"in": "The meeting is at 10, sorry, 11 in the big room.", "out": "The meeting is at 11 in the big room."}
+{"in": "Hey Sam, uh, just checking in on the, on the invoice from last week.", "out": "Hey Sam, just checking in on the invoice from last week."}
+{"in": "We need, we need three more chairs for the offsite.", "out": "We need three more chairs for the offsite."}
+{"in": "Fix the dropdown in Windows dark mode, it's unreadable.", "out": "Fix the dropdown in Windows dark mode, it's unreadable."}
+{"in": "So, you know, the build failed again on the Windows runner.", "out": "So the build failed again on the Windows runner."}
+{"in": "I like the new design a lot.", "out": "I like the new design a lot."}
+{"in": "I mean it, this is the best version so far.", "out": "I mean it, this is the best version so far."}
+{"in": "Let's ship it on Friday. No, actually, Monday, so we have the weekend to test.", "out": "Let's ship it on Monday, so we have the weekend to test."}
+{"in": "Book a table for four, no, five people at 7.", "out": "Book a table for five people at 7."}
+{"in": "Um.", "out": ""}
+{"in": "It's, it's not working when I, when I plug in the headset.", "out": "It's not working when I plug in the headset."}
+{"in": "Actually, I think the second option is better.", "out": "Actually, I think the second option is better."}
+{"in": "Remind me to call mom tomorrow morning, uh, around 9.", "out": "Remind me to call mom tomorrow morning around 9."}
+{"in": "The price is 50, wait, 45 dollars per seat.", "out": "The price is 45 dollars per seat."}
+{"in": "Thanks so much for, for helping with the move.", "out": "Thanks so much for helping with the move."}
+{"in": "Can we, uh, can we push the review to next week?", "out": "Can we push the review to next week?"}
+{"in": "Well, I don't know if that's going to work.", "out": "Well, I don't know if that's going to work."}
+{"in": "No, I don't want the blue one.", "out": "No, I don't want the blue one."}
+{"in": "Wait for the build to finish before you merge.", "out": "Wait for the build to finish before you merge."}
+{"in": "Send it to Alex, sorry, to Jordan, he owns the billing page.", "out": "Send it to Jordan, he owns the billing page."}
+{"in": "I think, I think, um, we're good to go.", "out": "I think we're good to go."}
+{"in": "We had, like, 200 people sign up yesterday.", "out": "We had 200 people sign up yesterday."}
+{"in": "It looks like the cache is working now.", "out": "It looks like the cache is working now."}
+{"in": "So the plan is, the plan is to finish onboarding first and then billing.", "out": "So the plan is to finish onboarding first and then billing."}
+{"in": "Move the standup to 9:30, no, 10.", "out": "Move the standup to 10."}
+{"in": "Sorry I'm late, the train was delayed.", "out": "Sorry I'm late, the train was delayed."}
+{"in": "Uh, the, the report is attached.", "out": "The report is attached."}
+{"in": "Hi Priya, thanks for, uh, for the quick turnaround on the contract.", "out": "Hi Priya, thanks for the quick turnaround on the contract."}
+{"in": "Can you, could you take a look at my pull request when you get a chance?", "out": "Could you take a look at my pull request when you get a chance?"}
+{"in": "The flight lands at 6, no, 6:45 in the evening.", "out": "The flight lands at 6:45 in the evening."}
+{"in": "We should probably, um, we should probably cancel the Zoom call.", "out": "We should probably cancel the Zoom call."}
+{"in": "I'll be there in 10 minutes.", "out": "I'll be there in 10 minutes."}
+{"in": "Please don't forget to bring the charger.", "out": "Please don't forget to bring the charger."}
+{"in": "Order 2, sorry, 3 boxes of the printer paper.", "out": "Order 3 boxes of the printer paper."}
+{"in": "So I talked to the landlord and, uh, he said the, the heater will be fixed on Monday.", "out": "So I talked to the landlord and he said the heater will be fixed on Monday."}
+{"in": "Git checkout, git checkout main and pull.", "out": "Git checkout main and pull."}
+{"in": "I mean, it's fine, but it could be faster.", "out": "I mean, it's fine, but it could be faster."}
+{"in": "Tell Maria, I mean Marta, that the keys are under the mat.", "out": "Tell Marta that the keys are under the mat."}
+{"in": "The deadline is March 3rd, wait, March 5th.", "out": "The deadline is March 5th."}
+{"in": "Um, can you, um, remind me what the Wi-Fi password is?", "out": "Can you remind me what the Wi-Fi password is?"}
+{"in": "That was, that was honestly the best pizza I've had all year.", "out": "That was honestly the best pizza I've had all year."}
+{"in": "We're out of milk, eggs and, uh, bread.", "out": "We're out of milk, eggs and bread."}
+{"in": "No worries, take your time.", "out": "No worries, take your time."}
+{"in": "It's not a bug, it's a feature.", "out": "It's not a bug, it's a feature."}
+{"in": "Let me know if you, if you need anything else from me.", "out": "Let me know if you need anything else from me."}
+{"in": "My address is 42 Elm Street, no, 24 Elm Street.", "out": "My address is 24 Elm Street."}
+{"in": "I think we should, I don't know, maybe wait until next quarter.", "out": "I think we should, I don't know, maybe wait until next quarter."}
+{"in": "The kids have soccer at 4 and, uh, piano at 6.", "out": "The kids have soccer at 4 and piano at 6."}
+{"in": "Could you, um, would you mind closing the window?", "out": "Would you mind closing the window?"}
+{"in": "We had like a really good quarter.", "out": "We had like a really good quarter."}
+{"in": "Wait, did you already send the invoice?", "out": "Wait, did you already send the invoice?"}
+{"in": "Sorry, I missed your call.", "out": "Sorry, I missed your call."}
+{"in": "Add a meeting with the design team on Wednesday, sorry, Thursday afternoon.", "out": "Add a meeting with the design team on Thursday afternoon."}
+{"in": "The the API returns a 500 when the token expires.", "out": "The API returns a 500 when the token expires."}
+{"in": "Basically, we need to rewrite the whole onboarding flow.", "out": "Basically, we need to rewrite the whole onboarding flow."}
+{"in": "I love you, see you tonight.", "out": "I love you, see you tonight."}
+{"in": "Can you pick up, uh, pick up some coffee on the way?", "out": "Can you pick up some coffee on the way?"}
+{"in": "He said, he said he'd call back after lunch.", "out": "He said he'd call back after lunch."}
+{"in": "Move the file to the downloads, no, the documents folder.", "out": "Move the file to the documents folder."}
+{"in": "Honestly, I'm not sure that's the right call.", "out": "Honestly, I'm not sure that's the right call."}
+{"in": "Uh, yeah, that works for me.", "out": "Yeah, that works for me."}
+{"in": "The server is in, uh, Frankfurt, not Dublin.", "out": "The server is in Frankfurt, not Dublin."}
+{"in": "Set the timer for 15, no, 20 minutes.", "out": "Set the timer for 20 minutes."}
+{"in": "I need to, I need to finish the slides before the, before the board meeting.", "out": "I need to finish the slides before the board meeting."}
+{"in": "Our new hire, um, starts on the 14th.", "out": "Our new hire starts on the 14th."}
+{"in": "The meeting went well, I think.", "out": "The meeting went well, I think."}
+{"in": "Can you ask, can you ask Tom if he's coming to the offsite?", "out": "Can you ask Tom if he's coming to the offsite?"}
+{"in": "Use the staging, sorry, the production database for this.", "out": "Use the production database for this."}
+{"in": "I'm so, so sorry about your loss.", "out": "I'm so, so sorry about your loss."}
+{"in": "We, um, we really appreciate your patience.", "out": "We really appreciate your patience."}
+{"in": "Give me a sec.", "out": "Give me a sec."}
+{"in": "It was like 30 degrees outside.", "out": "It was like 30 degrees outside."}
+{"in": "Run npm install, I mean bun install, before you build.", "out": "Run bun install before you build."}
+{"in": "The total comes to 120, sorry, 210 dollars.", "out": "The total comes to 210 dollars."}
+{"in": "Hey, uh, just a heads up, the office is closed tomorrow.", "out": "Hey, just a heads up, the office is closed tomorrow."}
+{"in": "What time, what time does the store close?", "out": "What time does the store close?"}
+{"in": "Thanks again, you're the best.", "out": "Thanks again, you're the best."}
+{"in": "So, um, I was thinking we could, we could try the new Thai place.", "out": "So I was thinking we could try the new Thai place."}
+{"in": "Yes, yes, I got it.", "out": "Yes, yes, I got it."}
+{"in": "The bug only happens on, on Windows 10, not 11.", "out": "The bug only happens on Windows 10, not 11."}
+{"in": "Call the dentist and, um, reschedule for next week.", "out": "Call the dentist and reschedule for next week."}
+{"in": "My daughter is 7, no, 8 years old.", "out": "My daughter is 8 years old."}
+{"in": "Can you send it, send it over by end of day?", "out": "Can you send it over by end of day?"}
+{"in": "I mean, I mean, what else could we do?", "out": "I mean, what else could we do?"}
+{"in": "The keynote is in hall B, sorry, hall C.", "out": "The keynote is in hall C."}
+{"in": "Hmm, let me think about it.", "out": "Let me think about it."}
+{"in": "We could go Saturday or Sunday.", "out": "We could go Saturday or Sunday."}
+{"in": "Remind Jake, uh, about the, the parent teacher meeting.", "out": "Remind Jake about the parent teacher meeting."}
+{"in": "I'll take the, the large one, please.", "out": "I'll take the large one, please."}
+{"in": "Can we do 2, actually, can we do 2:30 instead?", "out": "Can we do 2:30 instead?"}
+{"in": "Okay, so, you know, the main thing is to keep it simple.", "out": "Okay, so the main thing is to keep it simple."}
+{"in": "The package should arrive Tuesday.", "out": "The package should arrive Tuesday."}
+{"in": "Did you, did you see the email from legal?", "out": "Did you see the email from legal?"}
+{"in": "We need eggs, flour, sugar, um, and butter.", "out": "We need eggs, flour, sugar and butter."}
+{"in": "That's what I meant, sorry for the confusion.", "out": "That's what I meant, sorry for the confusion."}
+{"in": "The report is due, uh, Friday at noon.", "out": "The report is due Friday at noon."}
+{"in": "Let's, let's just ship it.", "out": "Let's just ship it."}

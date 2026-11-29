@@ -46,6 +46,8 @@ pub struct Settings {
     pub keep_history: bool,
     /// Drop um, uh and er from the transcript.
     pub remove_fillers: bool,
+    /// Remove false starts, repeats and corrected words with the tidy model.
+    pub tidy: bool,
     /// Act on spoken "new line", "new paragraph" and "scratch that".
     pub spoken_commands: bool,
     /// Shape the text for the app it goes into (sentences, casual, plain).
@@ -127,6 +129,7 @@ impl Default for Settings {
             snippets: Vec::new(),
             keep_history: true,
             remove_fillers: true,
+            tidy: true,
             spoken_commands: true,
             match_app_style: true,
             app_styles: Vec::new(),

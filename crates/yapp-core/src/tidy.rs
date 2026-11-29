@@ -1,0 +1,378 @@
+//! Tidy: removes what people say but don't mean to write. A small tagger model
+//! labels every word of the transcript: delete it (a false start, a repeat, a
+//! filler, the wrong half of "Tuesday, no wait, Thursday") or keep it, with
+//! its trailing punctuation and first letter fixed where a deletion left a
+//! seam. It can only delete words and fix punctuation and capitals, never add
+//! or change a word, so it cannot invent text.
+//!
+//! The model is Yapp's own (ModernBERT-base fine-tuned for this, int8), in
+//! [`TIDY_FILES`]. Its labels are read from its `config.json`, so the app and
+//! the model always agree on what each label means.
+
+use std::path::Path;
+
+use anyhow::{anyhow, bail, Context, Result};
+use ort::session::builder::GraphOptimizationLevel;
+use ort::session::Session;
+use ort::value::Tensor;
+use tokenizers::{InputSequence, Tokenizer};
+
+/// The files of the tidy model, in its own folder.
+pub const TIDY_FILES: [&str; 3] = ["tagger.onnx", "tokenizer.json", "config.json"];
+
+/// How sure the model must be before a word is deleted. Below this the word
+/// is kept, with the best keep label. Measured on 160 held-out dictations:
+/// at 0.5 the model cut parts of phrases it was unsure about ("think we're
+/// good to go" for "I think, I think, we're good to go"); at 0.8 it made the
+/// fewest mistakes.
+const DELETE_CONFIDENCE: f32 = 0.8;
+
+/// Longest line the tagger reads at once, in words. Longer lines are tagged in
+/// pieces of this size.
+const MAX_WORDS: usize = 150;
+
+/// What to do with one word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Label {
+    Delete,
+    Keep { punct: Punct, case: Case },
+}
+
+/// The word's trailing `, . ? !` after tidying.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Punct {
+    Keep,
+    None,
+    Set(char),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Case {
+    Keep,
+    Upper,
+    Lower,
+}
+
+impl Label {
+    /// Parses a label name from the model's config: `D`, or `K|<punct>|<case>`.
+    pub fn parse(name: &str) -> Option<Self> {
+        if name == "D" {
+            return Some(Label::Delete);
+        }
+        let mut parts = name.split('|');
+        if parts.next()? != "K" {
+            return None;
+        }
+        let punct = match parts.next()? {
+            "keep" => Punct::Keep,
+            "none" => Punct::None,
+            p if p.len() == 1 && ",.?!".contains(p) => Punct::Set(p.chars().next()?),
+            _ => return None,
+        };
+        let case = match parts.next()? {
+            "keep" => Case::Keep,
+            "upper" => Case::Upper,
+            "lower" => Case::Lower,
+            _ => return None,
+        };
+        parts.next().is_none().then_some(Label::Keep { punct, case })
+    }
+}
+
+/// Applies one label per word and joins the result with spaces.
+pub fn apply(words: &[&str], labels: &[Label]) -> String {
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    for (word, label) in words.iter().zip(labels) {
+        let Label::Keep { punct, case } = *label else { continue };
+        let core = word.trim_end_matches([',', '.', '?', '!']);
+        let trail = &word[core.len()..];
+        let core = match case {
+            Case::Keep => core.to_string(),
+            Case::Upper => upper_first(core),
+            Case::Lower => lower_first(core),
+        };
+        let trail = match punct {
+            Punct::Keep => trail.to_string(),
+            Punct::None => String::new(),
+            Punct::Set(c) => c.to_string(),
+        };
+        out.push(core + &trail);
+    }
+    out.join(" ")
+}
+
+fn upper_first(w: &str) -> String {
+    let mut c = w.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+/// Lowercases the first letter, except "I", "I'm" and words that look like an
+/// acronym or a name with inner capitals ("NASA", "iPhone" stays as is).
+fn lower_first(w: &str) -> String {
+    let rest_has_upper = w.chars().skip(1).any(char::is_uppercase);
+    if w == "I" || w.starts_with("I'") || w.starts_with("I’") || rest_has_upper {
+        return w.to_string();
+    }
+    let mut c = w.chars();
+    c.next().map_or_else(String::new, |f| f.to_lowercase().chain(c).collect())
+}
+
+const FILLERS: [&str; 9] = ["um", "uh", "er", "erm", "hmm", "ah", "mm", "like", "so"];
+
+/// Puts back deletions the transcript gives no sign of. A speech recognizer
+/// sets a false start or a correction off with a comma or a full stop, so a
+/// deleted run must end at punctuation, be only fillers, or be said again
+/// word for word right after it ("the the report"). Otherwise the run and the
+/// seam fix on the word after it are undone. Without this the model, on text
+/// with little punctuation, cut a "for" out of "can do for you ask what you
+/// can do for your country".
+pub fn guard(words: &[&str], labels: &mut [Label]) {
+    let core = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
+    let mut i = 0;
+    while i < labels.len() {
+        if labels[i] != Label::Delete {
+            i += 1;
+            continue;
+        }
+        let mut end = i;
+        while end < labels.len() && labels[end] == Label::Delete {
+            end += 1;
+        }
+        let run = &words[i..end];
+        let punctuated = run.last().is_some_and(|w| w.ends_with([',', '.', '?', '!']));
+        let fillers = run.iter().all(|w| FILLERS.contains(&core(w).as_str()));
+        let repeated = end + run.len() <= words.len()
+            && run.iter().zip(&words[end..end + run.len()]).all(|(a, b)| core(a) == core(b));
+        if !(punctuated || fillers || repeated) {
+            for l in &mut labels[i..end] {
+                *l = Label::Keep { punct: Punct::Keep, case: Case::Keep };
+            }
+            if let Some(next) = labels.get_mut(end) {
+                *next = Label::Keep { punct: Punct::Keep, case: Case::Keep };
+            }
+        }
+        i = end;
+    }
+}
+
+/// Whether a tidied line is safe to use instead of the original: the model
+/// may delete at most half the words of a line with more than three, and must
+/// leave something when the line had real words. A line made only of fillers
+/// is left to the filler rules.
+pub fn acceptable(words: &[&str], labels: &[Label]) -> bool {
+    let deleted = labels.iter().filter(|l| **l == Label::Delete).count();
+    if deleted == words.len() {
+        return false;
+    }
+    words.len() <= 3 || deleted * 2 <= words.len()
+}
+
+/// The label for one word from its logits: delete only when the model gives
+/// deleting at least [`DELETE_CONFIDENCE`], otherwise the most likely keep.
+fn pick(logits: &[f32], labels: &[Label]) -> usize {
+    let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let exp: Vec<f32> = logits.iter().map(|l| (l - max).exp()).collect();
+    let sum: f32 = exp.iter().sum();
+    let delete = labels.iter().position(|l| *l == Label::Delete);
+    if let Some(d) = delete {
+        if exp[d] / sum >= DELETE_CONFIDENCE {
+            return d;
+        }
+    }
+    (0..logits.len())
+        .filter(|&k| Some(k) != delete)
+        .max_by(|&a, &b| logits[a].total_cmp(&logits[b]))
+        .unwrap_or(0)
+}
+
+/// The loaded tidy model.
+pub struct Tidy {
+    _env: ort::environment::Environment,
+    session: Session,
+    tokenizer: Tokenizer,
+    labels: Vec<Label>,
+}
+
+fn ort_err<E: std::fmt::Display>(e: E) -> anyhow::Error {
+    anyhow!("ONNX Runtime: {e}")
+}
+
+impl Tidy {
+    /// Loads the model from a directory holding [`TIDY_FILES`].
+    pub fn load(dir: &Path) -> Result<Self> {
+        for f in TIDY_FILES {
+            if !dir.join(f).is_file() {
+                bail!("tidy model file missing: {f}");
+            }
+        }
+        let config: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("config.json"))?)?;
+        let id2label = config["id2label"].as_object().context("config.json has no id2label")?;
+        let mut labels = vec![None; id2label.len()];
+        for (id, name) in id2label {
+            let i: usize = id.parse().context("bad label id")?;
+            let name = name.as_str().context("bad label name")?;
+            *labels.get_mut(i).context("label id out of range")? =
+                Some(Label::parse(name).with_context(|| format!("unknown label {name}"))?);
+        }
+        let labels = labels.into_iter().collect::<Option<Vec<_>>>().context("label ids have gaps")?;
+
+        let tokenizer = Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| anyhow!("tokenizer: {e}"))?;
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 4);
+        let env = crate::ort_env()?;
+        let session = Session::builder(&env)
+            .map_err(ort_err)?
+            .with_optimization_level(GraphOptimizationLevel::All)
+            .map_err(ort_err)?
+            .with_intra_threads(threads)
+            .map_err(ort_err)?
+            .commit_from_file(dir.join("tagger.onnx"))
+            .map_err(ort_err)
+            .context("loading tagger.onnx")?;
+        Ok(Self { _env: env, session, tokenizer, labels })
+    }
+
+    /// One label per word.
+    pub fn tag(&mut self, words: &[&str]) -> Result<Vec<Label>> {
+        let mut out = Vec::with_capacity(words.len());
+        for piece in words.chunks(MAX_WORDS) {
+            out.extend(self.tag_piece(piece)?);
+        }
+        Ok(out)
+    }
+
+    fn tag_piece(&mut self, words: &[&str]) -> Result<Vec<Label>> {
+        let enc = self
+            .tokenizer
+            .encode(InputSequence::from(words.to_vec()), true)
+            .map_err(|e| anyhow!("tokenizer: {e}"))?;
+        let ids: Vec<i64> = enc.get_ids().iter().map(|&i| i as i64).collect();
+        let n = ids.len();
+        let out = self
+            .session
+            .run(ort::inputs![
+                "input_ids" => Tensor::from_array(([1usize, n], ids)).map_err(ort_err)?,
+                "attention_mask" => Tensor::from_array(([1usize, n], vec![1i64; n])).map_err(ort_err)?,
+            ])
+            .map_err(ort_err)?;
+        let (shape, logits) = out["logits"].try_extract_tensor::<f32>().map_err(ort_err)?;
+        let classes = shape[2] as usize;
+        if classes != self.labels.len() {
+            bail!("tagger gives {classes} labels, config names {}", self.labels.len());
+        }
+        // The label of a word is read from its first sub-word token.
+        let mut labels = vec![Label::Keep { punct: Punct::Keep, case: Case::Keep }; words.len()];
+        let mut prev = None;
+        for (i, word) in enc.get_word_ids().iter().enumerate() {
+            if let Some(w) = *word {
+                if prev != Some(w) && (w as usize) < words.len() {
+                    let row = &logits[i * classes..(i + 1) * classes];
+                    let best = pick(row, &self.labels);
+                    labels[w as usize] = self.labels[best];
+                }
+                prev = Some(w);
+            }
+        }
+        Ok(labels)
+    }
+
+    /// Tidies text line by line, keeping line breaks. A line the model would
+    /// gut (see [`acceptable`]) is left as it was.
+    pub fn run(&mut self, text: &str) -> Result<String> {
+        let mut lines = Vec::new();
+        for line in text.split('\n') {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if words.is_empty() {
+                lines.push(line.to_string());
+                continue;
+            }
+            let mut labels = self.tag(&words)?;
+            guard(&words, &mut labels);
+            lines.push(if acceptable(&words, &labels) { apply(&words, &labels) } else { line.to_string() });
+        }
+        Ok(lines.join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const K: Label = Label::Keep { punct: Punct::Keep, case: Case::Keep };
+
+    #[test]
+    fn parses_every_label_the_model_uses() {
+        assert_eq!(Label::parse("D"), Some(Label::Delete));
+        assert_eq!(Label::parse("K|keep|keep"), Some(K));
+        assert_eq!(Label::parse("K|,|upper"), Some(Label::Keep { punct: Punct::Set(','), case: Case::Upper }));
+        assert_eq!(Label::parse("K|none|lower"), Some(Label::Keep { punct: Punct::None, case: Case::Lower }));
+        assert_eq!(Label::parse("K|;|keep"), None);
+        assert_eq!(Label::parse("X"), None);
+    }
+
+    #[test]
+    fn applies_a_correction() {
+        let words = ["Meet", "on", "Tuesday,", "no", "wait,", "Thursday."];
+        let d = Label::Delete;
+        assert_eq!(apply(&words, &[K, K, d, d, d, K]), "Meet on Thursday.");
+    }
+
+    #[test]
+    fn fixes_the_seam_after_a_deleted_start() {
+        let words = ["Um,", "so", "the", "build", "failed."];
+        let up = Label::Keep { punct: Punct::None, case: Case::Upper };
+        assert_eq!(apply(&words, &[Label::Delete, up, K, K, K]), "So the build failed.");
+    }
+
+    #[test]
+    fn never_lowercases_i_or_acronyms() {
+        let low = Label::Keep { punct: Punct::Keep, case: Case::Lower };
+        assert_eq!(apply(&["I'm", "NASA", "iPhone", "Then"], &[low, low, low, low]), "I'm NASA iPhone then");
+    }
+
+    #[test]
+    fn deletes_only_when_sure() {
+        let labels = [Label::Delete, K, Label::Keep { punct: Punct::None, case: Case::Keep }];
+        // Delete at about 0.58: kept, with the likelier keep label.
+        assert_eq!(pick(&[2.0, 1.0, 1.5], &labels), 2);
+        // Delete at about 0.94: deleted.
+        assert_eq!(pick(&[5.0, 1.0, 2.0], &labels), 0);
+    }
+
+    #[test]
+    fn guard_keeps_only_deletions_the_transcript_marks() {
+        let d = Label::Delete;
+        let up = Label::Keep { punct: Punct::Keep, case: Case::Upper };
+        // Unmarked: put back, with the seam fix after it.
+        let words = ["can", "do", "for", "you", "ask"];
+        let mut labels = [K, K, d, K, up];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [K, K, K, K, up]);
+        let words = ["do", "for", "you"];
+        let mut labels = [K, d, up];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [K, K, K]);
+        // Marked by a comma, a filler, or a word for word repeat: kept.
+        let words = ["on", "Tuesday,", "no", "wait,", "Thursday."];
+        let mut labels = [K, d, d, d, K];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [K, d, d, d, K]);
+        let words = ["the", "um", "report"];
+        let mut labels = [K, d, K];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [K, d, K]);
+        let words = ["the", "the", "report"];
+        let mut labels = [d, K, K];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [d, K, K]);
+    }
+
+    #[test]
+    fn refuses_to_gut_a_line() {
+        let d = Label::Delete;
+        let words = ["one", "two", "three", "four", "five"];
+        assert!(!acceptable(&words, &[d, d, d, K, K]));
+        assert!(acceptable(&words, &[d, d, K, K, K]));
+        assert!(!acceptable(&["Um."], &[d]));
+        assert!(acceptable(&["the", "the", "end."], &[d, K, K]));
+    }
+}

@@ -1,4 +1,5 @@
-//! Downloads the speech model into the app data directory.
+//! Downloads the speech model, and the tidy model that removes false starts
+//! and corrected words, into the app data directory.
 
 use std::io::{Read, Write};
 use std::sync::mpsc;
@@ -22,8 +23,37 @@ pub const FILES: [(&str, u64); 4] = [
     ("vocab.txt", 93_939),
 ];
 
+/// Folder name for the installed tidy model.
+pub const TIDY_ID: &str = "yapp-tidy-v1";
+
+/// Where the tidy model is downloaded from: Yapp's own Hugging Face repo.
+pub const TIDY_URL: &str = "https://huggingface.co/struan-assembly/yapp-tidy/resolve/main";
+
+/// Each tidy model file and its exact size in bytes.
+pub const TIDY_FILES: [(&str, u64); 3] = [
+    ("tagger.onnx", 164_422_987),
+    ("tokenizer.json", 3_583_228),
+    ("config.json", 2_671),
+];
+
+/// Both models together, as the first download fetches them.
 pub fn total_size() -> u64 {
-    FILES.iter().map(|(_, s)| s).sum()
+    FILES.iter().chain(TIDY_FILES.iter()).map(|(_, s)| s).sum()
+}
+
+pub fn tidy_size() -> u64 {
+    TIDY_FILES.iter().map(|(_, s)| s).sum()
+}
+
+pub fn tidy_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("models").join(TIDY_ID)
+}
+
+pub fn tidy_installed(data_dir: &Path) -> bool {
+    let dir = tidy_dir(data_dir);
+    TIDY_FILES.iter().all(|(name, size)| {
+        std::fs::metadata(dir.join(name)).map(|m| m.len() == *size).unwrap_or(false)
+    })
 }
 
 pub fn model_dir(data_dir: &Path) -> PathBuf {
@@ -240,23 +270,26 @@ fn fetch(
     }
 }
 
-/// Downloads any missing files. `progress` receives (bytes done, total bytes).
+/// Downloads any missing files of both models, the speech model first.
+/// `progress` receives (bytes done, total bytes) across both.
 pub fn download(data_dir: &Path, cancel: Arc<AtomicBool>, progress: impl Fn(u64, u64)) -> Result<(), DownloadError> {
-    download_from(BASE_URL, &FILES, data_dir, cancel, IDLE_TIMEOUT, progress)
+    let speech: u64 = FILES.iter().map(|(_, s)| s).sum();
+    let total = total_size();
+    download_from(BASE_URL, &FILES, &model_dir(data_dir), cancel.clone(), IDLE_TIMEOUT, |done, _| progress(done, total))?;
+    download_from(TIDY_URL, &TIDY_FILES, &tidy_dir(data_dir), cancel, IDLE_TIMEOUT, |done, _| progress(speech + done, total))
 }
 
-/// `download` with the source, file list and idle limit given, so the same
-/// code can be run against a local server.
+/// One model's files from `base_url` into `dir`, with the idle limit given,
+/// so the same code can be run against a local server.
 pub fn download_from(
     base_url: &str,
     files: &[(&str, u64)],
-    data_dir: &Path,
+    dir: &Path,
     cancel: Arc<AtomicBool>,
     idle: Duration,
     progress: impl Fn(u64, u64),
 ) -> Result<(), DownloadError> {
-    let dir = model_dir(data_dir);
-    std::fs::create_dir_all(&dir).map_err(|_| DownloadError::Failed(explain(&Fault::Disk, 0)))?;
+    std::fs::create_dir_all(dir).map_err(|_| DownloadError::Failed(explain(&Fault::Disk, 0)))?;
     let client = reqwest::blocking::Client::builder()
         .user_agent(concat!("Yapp/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(idle)
