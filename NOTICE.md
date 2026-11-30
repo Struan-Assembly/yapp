@@ -19,6 +19,13 @@ Apache License 2.0. Part of its training data is derived from SODA by the
 Allen Institute for AI (https://huggingface.co/datasets/allenai/soda),
 licensed under CC BY 4.0.
 
+## Common words list
+
+`crates/yapp-core/src/common_words.txt`, which keeps common words out of
+copied-text steering, is derived from the same training text, including SODA
+by the Allen Institute for AI (https://huggingface.co/datasets/allenai/soda),
+licensed under CC BY 4.0.
+
 ## Libraries
 
 Yapp is built with Tauri, ONNX Runtime (via the `ort` crate), cpal, React and

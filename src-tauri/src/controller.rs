@@ -188,6 +188,8 @@ pub struct Controller {
     /// over what a download found.
     tidy_downloads: std::sync::atomic::AtomicUsize,
     background: Mutex<Option<Background>>,
+    /// Names in the latest copy, read at key press after the microphone opens.
+    copied: Mutex<crate::clipboard::Copied>,
     model: Mutex<ModelStatus>,
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
     history: Mutex<History>,
@@ -219,6 +221,7 @@ impl Controller {
             tidy_remote: Mutex::new(None),
             tidy_downloads: std::sync::atomic::AtomicUsize::new(0),
             background: Mutex::new(None),
+            copied: Mutex::new(Default::default()),
             model: Mutex::new(ModelStatus {
                 installed,
                 tidy_installed,
@@ -507,10 +510,13 @@ impl Controller {
             let first = Instant::now() + Duration::from_secs_f32(yapp_core::file::MAX_CHUNK_SECS);
             let mut recorded: Vec<f32> = Vec::new();
             let mut live: Option<Live> = None;
-            // The Vocabulary words steer the decoder, as at release.
+            // The clipboard is read here, after the microphone opened, so it
+            // never delays the start. Release waits for this thread.
+            this.copied.lock().unwrap().refresh();
+            // The Vocabulary words and copied names steer the decoder, as at release.
             let phrases = {
                 let s = this.settings.lock().unwrap();
-                yapp_core::vocab::phrases(&s.vocabulary.iter().map(Into::into).collect::<Vec<yapp_core::vocab::Rule>>())
+                this.steering(&s.vocabulary.iter().map(Into::into).collect::<Vec<yapp_core::vocab::Rule>>())
             };
             loop {
                 if stopped.recv_timeout(CHUNK_POLL) != Err(RecvTimeoutError::Timeout) {
@@ -539,6 +545,18 @@ impl Controller {
             }
         });
         *self.background.lock().unwrap() = Some(Background { stop, thread });
+    }
+
+    /// The phrases that steer the decoder: the Vocabulary words, then the
+    /// names in the latest copy.
+    fn steering(&self, rules: &[yapp_core::vocab::Rule]) -> Vec<String> {
+        let mut phrases = yapp_core::vocab::phrases(rules);
+        for p in self.copied.lock().unwrap().phrases() {
+            if !phrases.contains(p) {
+                phrases.push(p.clone());
+            }
+        }
+        phrases
     }
 
     /// Stops the background transcription. A chunk in progress finishes on its
@@ -621,7 +639,7 @@ impl Controller {
             let result = live.finish(
                 &recording.samples,
                 &opts,
-                live::on_engine(yapp_core::vocab::phrases(&rules), || this.loaded_engine()),
+                live::on_engine(this.steering(&rules), || this.loaded_engine()),
                 &mut t,
                 &mut trace,
             );
@@ -1021,6 +1039,7 @@ impl Controller {
             .map(|e| e.text.clone())
             .ok_or_else(|| anyhow::anyhow!("That dictation is no longer in the history."))?;
         self.app.clipboard().write_text(text)?;
+        crate::clipboard::mark_ours();
         Ok(())
     }
 

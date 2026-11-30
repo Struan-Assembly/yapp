@@ -173,7 +173,9 @@ impl FileJobs {
     /// Copies the whole transcript, as Markdown, to the clipboard.
     pub fn copy(&self) -> Result<(), String> {
         let (_, md) = self.done().ok_or("There is no transcript to copy.")?;
-        self.app.clipboard().write_text(md).map_err(|e| e.to_string())
+        self.app.clipboard().write_text(md).map_err(|e| e.to_string())?;
+        crate::clipboard::mark_ours();
+        Ok(())
     }
 
     /// Asks where to save the transcript and writes it there. Returns the

@@ -66,7 +66,7 @@ fn main() -> anyhow::Result<()> {
         let mut t = yapp_core::pipeline::Timings::default();
         let biased = engine.transcribe_timed(&audio, &words, &mut t)?;
         let same = if biased == text { "same" } else { "differs" };
-        println!("with {} words, bonus {}:{}:{} ({same}): {biased}", words.len(), b.start, b.next, b.cost);
+        println!("with {} words, bonus {}:{}:{} ({same}, decode {}): {biased}", words.len(), b.start, b.next, b.cost, yapp_core::pipeline::ms(t.decode));
     }
     let (cleaned, action) = yapp_core::cleanup::clean_with_action(&text, true, true);
     println!("cleaned: {cleaned:?}, key: {action:?}");

@@ -8,7 +8,7 @@ use tauri::AppHandle;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use yapp_core::cleanup::KeyAction;
 
-use crate::clipboard::{change_token, should_restore, Saved};
+use crate::clipboard::{change_token, mark_ours, should_restore, Saved};
 use crate::settings::Output;
 
 /// Pause between writing the clipboard and sending the paste shortcut. On
@@ -69,6 +69,7 @@ pub fn deliver(
         Output::Copy => {
             let clock = Instant::now();
             clipboard.write_text(text)?;
+            mark_ours();
             t.write = clock.elapsed();
         }
         Output::Paste => {
@@ -77,6 +78,7 @@ pub fn deliver(
             t.save = clock.elapsed();
             let clock = Instant::now();
             clipboard.write_text(text)?;
+            mark_ours();
             let written = change_token();
             t.write = clock.elapsed();
             let clock = Instant::now();
@@ -92,6 +94,7 @@ pub fn deliver(
                 // something new meanwhile.
                 if should_restore(previous.is_ok(), change_token() != written) {
                     previous.restore();
+                    mark_ours();
                 }
             });
             if let Some(key) = then {

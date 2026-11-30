@@ -4,6 +4,7 @@
 pub mod audio;
 pub mod bias;
 pub mod cleanup;
+pub mod copied;
 pub mod decode;
 pub mod engine;
 pub mod file;
