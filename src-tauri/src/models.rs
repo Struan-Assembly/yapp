@@ -1,5 +1,5 @@
-//! Downloads the speech model, and the tidy model that removes false starts
-//! and corrected words, into the app data directory.
+//! Downloads the speech model into the app data directory. The download code
+//! here also fetches the tidy model (see `tidy_model`).
 
 use std::io::{Read, Write};
 use std::sync::mpsc;
@@ -22,62 +22,6 @@ pub const FILES: [(&str, u64); 4] = [
     ("decoder_joint-model.int8.onnx", 18_202_004),
     ("vocab.txt", 93_939),
 ];
-
-/// Folder name for the installed tidy model.
-pub const TIDY_ID: &str = "yapp-tidy-v2";
-
-/// Earlier tidy models, used until the current one is downloaded and then
-/// deleted. Same files and sizes as [`TIDY_FILES`].
-const OLD_TIDY_IDS: [&str; 1] = ["yapp-tidy-v1"];
-
-/// Where the tidy model is downloaded from: Yapp's own Hugging Face repo.
-/// The repo root holds v1 for Yapp 0.14.0 and 0.15.0.
-pub const TIDY_URL: &str = "https://huggingface.co/struan-assembly/yapp-tidy/resolve/main/v2";
-
-/// Each tidy model file and its exact size in bytes.
-pub const TIDY_FILES: [(&str, u64); 3] = [
-    ("tagger.onnx", 164_422_987),
-    ("tokenizer.json", 3_583_228),
-    ("config.json", 2_671),
-];
-
-/// Both models together, as the first download fetches them.
-pub fn total_size() -> u64 {
-    FILES.iter().chain(TIDY_FILES.iter()).map(|(_, s)| s).sum()
-}
-
-pub fn tidy_size() -> u64 {
-    TIDY_FILES.iter().map(|(_, s)| s).sum()
-}
-
-pub fn tidy_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join("models").join(TIDY_ID)
-}
-
-pub fn tidy_installed(data_dir: &Path) -> bool {
-    has_tidy_files(&tidy_dir(data_dir))
-}
-
-fn has_tidy_files(dir: &Path) -> bool {
-    TIDY_FILES.iter().all(|(name, size)| {
-        std::fs::metadata(dir.join(name)).map(|m| m.len() == *size).unwrap_or(false)
-    })
-}
-
-/// An earlier tidy model that is still installed, to use until the current
-/// one is downloaded.
-pub fn old_tidy_dir(data_dir: &Path) -> Option<PathBuf> {
-    OLD_TIDY_IDS.iter().map(|id| data_dir.join("models").join(id)).find(|d| has_tidy_files(d))
-}
-
-/// Deletes earlier tidy models once the current one is installed.
-pub fn remove_old_tidy(data_dir: &Path) {
-    if tidy_installed(data_dir) {
-        for id in OLD_TIDY_IDS {
-            let _ = std::fs::remove_dir_all(data_dir.join("models").join(id));
-        }
-    }
-}
 
 pub fn model_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("models").join(MODEL_ID)
@@ -293,13 +237,14 @@ fn fetch(
     }
 }
 
-/// Downloads any missing files of both models, the speech model first.
-/// `progress` receives (bytes done, total bytes) across both.
+/// Downloads any missing files of the speech model. `progress` receives
+/// (bytes done, total bytes).
 pub fn download(data_dir: &Path, cancel: Arc<AtomicBool>, progress: impl Fn(u64, u64)) -> Result<(), DownloadError> {
-    let speech: u64 = FILES.iter().map(|(_, s)| s).sum();
-    let total = total_size();
-    download_from(BASE_URL, &FILES, &model_dir(data_dir), cancel.clone(), IDLE_TIMEOUT, |done, _| progress(done, total))?;
-    download_from(TIDY_URL, &TIDY_FILES, &tidy_dir(data_dir), cancel, IDLE_TIMEOUT, |done, _| progress(speech + done, total))
+    download_from(BASE_URL, &FILES, &model_dir(data_dir), cancel, IDLE_TIMEOUT, progress)
+}
+
+pub fn speech_size() -> u64 {
+    FILES.iter().map(|(_, s)| s).sum()
 }
 
 /// One model's files from `base_url` into `dir`, with the idle limit given,
@@ -378,24 +323,6 @@ pub fn download_from(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Downloads the published tidy model through the same code the app uses
-    /// and checks it counts as installed. Uses the network, so it runs only
-    /// when asked: `cargo test -p yapp --lib -- --ignored tidy_model_downloads`.
-    #[test]
-    #[ignore]
-    fn tidy_model_downloads_from_hugging_face() {
-        let data = std::env::temp_dir().join(format!("yapp-tidy-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&data);
-        let done = std::sync::Mutex::new(0u64);
-        download_from(TIDY_URL, &TIDY_FILES, &tidy_dir(&data), Arc::new(AtomicBool::new(false)), IDLE_TIMEOUT, |d, _| {
-            *done.lock().unwrap() = d
-        })
-        .expect("download");
-        assert!(tidy_installed(&data));
-        assert_eq!(*done.lock().unwrap(), tidy_size());
-        let _ = std::fs::remove_dir_all(&data);
-    }
 
     #[test]
     fn resumes_a_shorter_part_and_restarts_otherwise() {

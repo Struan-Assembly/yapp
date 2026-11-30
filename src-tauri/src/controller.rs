@@ -21,7 +21,7 @@ use crate::recorder::{MicHealth, Recorder, Recording};
 use crate::settings::{self, Mode, Output, Settings, VocabRule};
 use crate::system_events::{self, SystemEvent};
 use crate::tray::Tray;
-use crate::{apps, lab, models, paste, permissions, sound};
+use crate::{apps, lab, models, paste, permissions, sound, tidy_model};
 
 /// Presses shorter than this in hold mode are treated as accidental.
 const MIN_HOLD: Duration = Duration::from_millis(250);
@@ -126,7 +126,7 @@ pub struct ModelStatus {
     pub installed: bool,
     /// The tidy model, which a speech model installed before it may lack.
     pub tidy_installed: bool,
-    /// An earlier tidy model is in use and the current one can be downloaded.
+    /// A newer tidy model is published than the one installed.
     pub tidy_update: bool,
     /// Bytes of the tidy model alone, for its own download.
     pub tidy_size: u64,
@@ -182,6 +182,8 @@ pub struct Controller {
     /// The tidy model once loaded. Its own lock, so tidying never waits on
     /// the speech engine.
     tidy: Mutex<Option<Arc<Mutex<Tidy>>>>,
+    /// The published tidy model's manifest, once read.
+    tidy_remote: Mutex<Option<tidy_model::Manifest>>,
     background: Mutex<Option<Background>>,
     model: Mutex<ModelStatus>,
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
@@ -200,8 +202,8 @@ impl Controller {
     pub fn new(app: AppHandle) -> Arc<Self> {
         let settings = settings::load(&config_dir(&app));
         let installed = models::is_installed(&data_dir(&app));
-        let tidy_installed = models::tidy_installed(&data_dir(&app));
-        let tidy_update = !tidy_installed && models::old_tidy_dir(&data_dir(&app)).is_some();
+        tidy_model::migrate(&data_dir(&app));
+        let tidy_installed = tidy_model::installed(&data_dir(&app));
         Arc::new(Self {
             app,
             settings: Mutex::new(settings),
@@ -210,16 +212,17 @@ impl Controller {
             recorder: Recorder::new(),
             engine: Mutex::new(None),
             tidy: Mutex::new(None),
+            tidy_remote: Mutex::new(None),
             background: Mutex::new(None),
             model: Mutex::new(ModelStatus {
                 installed,
                 tidy_installed,
-                tidy_update,
-                tidy_size: models::tidy_size(),
+                tidy_update: false,
+                tidy_size: tidy_model::SIZE_HINT,
                 loaded: false,
                 downloading: false,
                 downloaded: 0,
-                total: models::total_size(),
+                total: models::speech_size() + tidy_model::SIZE_HINT,
                 error: None,
             }),
             cancel_download: Mutex::new(None),
@@ -800,33 +803,46 @@ impl Controller {
     /// without it.
     pub(crate) fn tidy_model(&self) -> Option<Arc<Mutex<Tidy>>> {
         let mut guard = self.tidy.lock().unwrap();
-        let dir = {
-            let m = self.model.lock().unwrap();
-            let data = data_dir(&self.app);
-            if m.tidy_installed {
-                Some(models::tidy_dir(&data))
-            } else if m.tidy_update {
-                models::old_tidy_dir(&data)
-            } else {
-                None
-            }
-        };
-        if let (true, Some(dir)) = (guard.is_none(), dir) {
+        if guard.is_none() && self.model.lock().unwrap().tidy_installed {
             let clock = Instant::now();
-            match Tidy::load(&dir) {
+            match Tidy::load(&tidy_model::dir(&data_dir(&self.app))) {
                 Ok(t) => {
                     log::info!("tidy: load {}", ms(clock.elapsed()));
                     *guard = Some(Arc::new(Mutex::new(t)));
                 }
                 Err(e) => {
                     log::warn!("tidy model failed to load: {e:#}");
-                    let mut m = self.model.lock().unwrap();
-                    m.tidy_installed = false;
-                    m.tidy_update = false;
+                    self.model.lock().unwrap().tidy_installed = false;
                 }
             }
         }
         guard.clone()
+    }
+
+    /// Reads the published tidy manifest in the background, to size the
+    /// download and to offer Update when a newer model is out.
+    pub fn check_tidy_update(self: &Arc<Self>) {
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let remote = match tidy_model::fetch() {
+                Ok(m) => m,
+                Err(e) => {
+                    log::info!("tidy: couldn't read the published manifest: {e:#}");
+                    return;
+                }
+            };
+            let data = data_dir(&this.app);
+            let update = tidy_model::installed(&data) && !tidy_model::current(&data, &remote);
+            log::info!("tidy: published model {}", if update { "is newer" } else { "matches" });
+            {
+                let mut m = this.model.lock().unwrap();
+                m.tidy_size = remote.size();
+                m.total = models::speech_size() + remote.size();
+                m.tidy_update = update;
+            }
+            *this.tidy_remote.lock().unwrap() = Some(remote);
+            this.emit_model();
+        });
     }
 
     /// Loads the engine in the background if the model is installed.
@@ -1028,10 +1044,12 @@ impl Controller {
         let _ = self.app.emit("yapp://model", self.model_status());
     }
 
+    /// Downloads what is missing: the speech model, the tidy model, or a
+    /// newer tidy model.
     pub fn start_download(self: &Arc<Self>) {
         {
             let mut m = self.model.lock().unwrap();
-            if m.downloading || (m.installed && m.tidy_installed) {
+            if m.downloading || (m.installed && m.tidy_installed && !m.tidy_update) {
                 return;
             }
             m.downloading = true;
@@ -1042,25 +1060,46 @@ impl Controller {
         self.emit_model();
         let this = self.clone();
         std::thread::spawn(move || {
-            let result = models::download(&data_dir(&this.app), cancel, |done, total| {
-                {
-                    let mut m = this.model.lock().unwrap();
-                    m.downloaded = done;
-                    m.total = total;
-                }
+            let data = data_dir(&this.app);
+            let speech = models::speech_size();
+            let report = |done: u64| {
+                this.model.lock().unwrap().downloaded = done;
                 this.emit_model();
-            });
+            };
+            let mut result = models::download(&data, cancel.clone(), |done, _| report(done));
+            let (tidy_wanted, cached) = {
+                let m = this.model.lock().unwrap();
+                (!m.tidy_installed || m.tidy_update, this.tidy_remote.lock().unwrap().clone())
+            };
+            if result.is_ok() && tidy_wanted {
+                result = match cached.map(Ok).unwrap_or_else(tidy_model::fetch) {
+                    Ok(remote) => {
+                        this.model.lock().unwrap().total = speech + remote.size();
+                        let r = tidy_model::download(
+                            &data,
+                            &remote,
+                            cancel,
+                            |done, _| report(speech + done),
+                            // The loaded model's files are about to be replaced.
+                            || *this.tidy.lock().unwrap() = None,
+                        );
+                        *this.tidy_remote.lock().unwrap() = Some(remote);
+                        r
+                    }
+                    Err(e) => {
+                        log::warn!("tidy: couldn't read the published manifest: {e:#}");
+                        Err(models::DownloadError::Failed("Couldn't reach the tidy model. Try again.".into()))
+                    }
+                };
+            }
             {
                 let mut m = this.model.lock().unwrap();
                 m.downloading = false;
                 // The speech model may be in place even when the tidy model failed.
-                m.installed = models::is_installed(&data_dir(&this.app));
-                m.tidy_installed = models::tidy_installed(&data_dir(&this.app));
-                if m.tidy_installed {
-                    // The earlier model goes, and the new one loads on next use.
+                m.installed = models::is_installed(&data);
+                m.tidy_installed = tidy_model::installed(&data);
+                if result.is_ok() {
                     m.tidy_update = false;
-                    *this.tidy.lock().unwrap() = None;
-                    models::remove_old_tidy(&data_dir(&this.app));
                 }
                 match result {
                     Ok(()) | Err(models::DownloadError::Cancelled) => {}

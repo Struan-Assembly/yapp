@@ -7,6 +7,7 @@ mod hotkey;
 mod lab;
 mod logging;
 mod models;
+mod tidy_model;
 mod paste;
 mod permissions;
 mod problem;
@@ -401,6 +402,7 @@ pub fn run() {
 
             place_overlay(&handle);
             ctl.ensure_engine_async();
+            ctl.check_tidy_update();
 
             // Open settings on first run or when setup is incomplete.
             let launched_at_login = std::env::args().any(|a| a == "--background");

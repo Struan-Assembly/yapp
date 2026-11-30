@@ -935,7 +935,7 @@ function TidyRow(props: { model: ModelStatus; checked: boolean; onChange: (v: bo
             : model.error
               ? model.error
               : update
-                ? `A newer tidy model also handles \u201ccancel that\u201d and corrections said on their own. ${formatMB(model.tidySize)} download.`
+                ? `A newer tidy model is ready. ${formatMB(model.tidySize)} download.`
                 : `${TIDY_HINT} Needs a one-time ${formatMB(model.tidySize)} download.`}
         </div>
       </div>
