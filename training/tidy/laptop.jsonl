@@ -6,3 +6,7 @@
 {"in": "Send it to Alex, sorry, to Jordan.", "out": "Send it to Jordan."}
 {"in": "Meet on Tuesday. No wait. Thursday.", "out": "Meet on Thursday."}
 {"in": "Book it for Tuesday. Cancel that. Thursday.", "out": "Book it for Thursday."}
+{"in": "Send it to Alex. I mean sorry, to Jordan.", "out": "Send it to Jordan."}
+{"in": "Send it to Alex. I mean sorry to Jordan.", "out": "Send it to Jordan."}
+{"in": "Send it to Alex, I mean, sorry, to Jordan.", "out": "Send it to Jordan."}
+{"in": "This is what I am uh am doing this uh afternoon.", "out": "This is what I am doing this afternoon."}

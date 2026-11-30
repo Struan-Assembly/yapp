@@ -205,9 +205,15 @@ pub fn guard(words: &[&str], labels: &mut [Label]) {
         }
         let punctuated = run.last().is_some_and(|w| w.ends_with([',', '.', '?', '!']));
         let fillers = run.iter().all(|w| FILLERS.contains(&core(w).as_str()));
-        let repeated = end + run.len() <= words.len()
-            && run.iter().zip(&words[end..end + run.len()]).all(|(a, b)| core(a) == core(b));
-        if !(punctuated || fillers || repeated) {
+        let corrected = ends_in_correction(run);
+        // Said again right after, ignoring fillers in the run: "the the",
+        // "am uh am".
+        let spoken: Vec<String> =
+            run.iter().map(|w| core(w)).filter(|w| !FILLERS.contains(&w.as_str())).collect();
+        let repeated = !spoken.is_empty()
+            && end + spoken.len() <= words.len()
+            && spoken.iter().zip(&words[end..end + spoken.len()]).all(|(a, b)| *a == core(b));
+        if !(punctuated || fillers || repeated || corrected) {
             for l in &mut labels[i..end] {
                 *l = Label::Keep { punct: Punct::Keep, case: Case::Keep };
             }
@@ -228,7 +234,44 @@ pub fn acceptable(words: &[&str], labels: &[Label]) -> bool {
     if deleted == words.len() {
         return false;
     }
-    deleted <= 4 || deleted * 2 <= words.len()
+    // A short deleted run that ends in a correction phrase ("Alex. I mean,
+    // sorry,") is the plainest kind of deletion, so it doesn't count
+    // toward the limit.
+    let mut counted = 0;
+    let mut i = 0;
+    while i < labels.len() {
+        if labels[i] != Label::Delete {
+            i += 1;
+            continue;
+        }
+        let mut end = i;
+        while end < labels.len() && labels[end] == Label::Delete {
+            end += 1;
+        }
+        if !(end - i <= 6 && ends_in_correction(&words[i..end])) {
+            counted += end - i;
+        }
+        i = end;
+    }
+    counted <= 4 || counted * 2 <= words.len()
+}
+
+/// Words that end a spoken correction: "sorry", "I mean", "no wait",
+/// "cancel that", "never mind", "make that", "or rather", "correction".
+fn ends_in_correction(run: &[&str]) -> bool {
+    let core = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
+    let words: Vec<String> = run.iter().map(|w| core(w)).collect();
+    let last = words.last().map(String::as_str);
+    let before = words.len().checked_sub(2).map(|i| words[i].as_str());
+    matches!(
+        (before, last),
+        (_, Some("sorry" | "correction"))
+            | (Some("i"), Some("mean"))
+            | (Some("no"), Some("wait"))
+            | (Some("cancel" | "make"), Some("that"))
+            | (Some("never"), Some("mind"))
+            | (Some("or"), Some("rather"))
+    )
 }
 
 /// Small words that start a sentence only because a deleted part before them
@@ -528,6 +571,29 @@ mod tests {
         let mut labels = [K, d, K, K];
         mend_seams(&words, &mut labels);
         assert_eq!(apply(&words, &labels), "Done. The end.");
+    }
+
+    #[test]
+    fn a_repeat_with_a_filler_inside_it() {
+        let d = Label::Delete;
+        let words = ["I", "am", "uh", "am", "doing", "it."];
+        let mut labels = [K, d, d, K, K, K];
+        guard(&words, &mut labels);
+        assert_eq!(apply(&words, &labels), "I am doing it.");
+    }
+
+    #[test]
+    fn two_correction_phrases_in_a_row() {
+        let d = Label::Delete;
+        // As Parakeet wrote "Send it to Alex, I mean, sorry, to Jordan".
+        let words = ["Send", "it", "to", "Alex.", "I", "mean", "sorry", "to", "Jordan."];
+        let mut labels = [K, K, d, d, d, d, d, K, K];
+        guard(&words, &mut labels);
+        assert!(acceptable(&words, &labels));
+        assert_eq!(apply(&words, &labels), "Send it to Jordan.");
+        // Without a correction phrase, a long deletion is still refused.
+        let words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine."];
+        assert!(!acceptable(&words, &[K, K, d, d, d, d, d, K, K]));
     }
 
     #[test]
