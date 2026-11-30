@@ -213,7 +213,15 @@ pub fn guard(words: &[&str], labels: &mut [Label]) {
         let repeated = !spoken.is_empty()
             && end + spoken.len() <= words.len()
             && spoken.iter().zip(&words[end..end + spoken.len()]).all(|(a, b)| *a == core(b));
-        if !(punctuated || fillers || repeated || corrected) {
+        // A figure goes only when a correction marks it ("four, no, five",
+        // "50, wait, 45") or when it is said again after a pause ("2, 2
+        // loaves"). "twenty twenty" is a year, not a stutter, and "minus
+        // eighteen, then minus fifteen" is a list, not a false start.
+        let figure = (i..end).any(|k| is_figure(words, k));
+        let marked = corrected
+            || punctuated && repeated
+            || run.last().is_some_and(|w| matches!(core(w).as_str(), "no" | "wait" | "actually"));
+        if figure && !marked || !(punctuated || fillers || repeated || corrected) {
             for l in &mut labels[i..end] {
                 *l = Label::Keep { punct: Punct::Keep, case: Case::Keep };
             }
@@ -223,6 +231,28 @@ pub fn guard(words: &[&str], labels: &mut [Label]) {
         }
         i = end;
     }
+}
+
+/// Number words, apart from "one" and "oh" (see [`is_figure`]).
+const NUMBER_WORDS: [&str; 32] = [
+    "zero", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+    "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty",
+    "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion", "trillion",
+];
+
+/// Whether `words[k]` is part of a figure: digits, or a number word. "one"
+/// counts only next to another number word ("twenty one", "one fifty"), so
+/// "the red one" stays a pronoun. "oh" counts only next to one too ("twenty
+/// oh five"), so it stays an exclamation.
+fn is_figure(words: &[&str], k: usize) -> bool {
+    let core = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let number = |w: &str| NUMBER_WORDS.contains(&w);
+    let w = core(words[k]);
+    if w.chars().any(|c| c.is_ascii_digit()) || number(&w) {
+        return true;
+    }
+    let beside = |j: Option<usize>| j.and_then(|j| words.get(j)).is_some_and(|n| number(&core(n)));
+    (w == "one" || w == "oh") && (beside(k.checked_sub(1)) || beside(Some(k + 1)))
 }
 
 /// Whether a tidied line is safe to use instead of the original: something
@@ -594,6 +624,59 @@ mod tests {
         // Without a correction phrase, a long deletion is still refused.
         let words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine."];
         assert!(!acceptable(&words, &[K, K, d, d, d, d, d, K, K]));
+    }
+
+    fn guarded(words: &[&str], mut labels: Vec<Label>) -> String {
+        guard(words, &mut labels);
+        apply(words, &labels)
+    }
+
+    #[test]
+    fn a_figure_is_never_taken_for_a_stutter() {
+        let d = Label::Delete;
+        // Real eval misses: years and zeros said twice.
+        assert_eq!(guarded(&["the", "twenty", "twenty", "peak."], vec![K, d, K, K]), "the twenty twenty peak.");
+        assert_eq!(guarded(&["in", "twenty", "twenty", "one."], vec![K, d, K, K]), "in twenty twenty one.");
+        assert_eq!(guarded(&["fifty", "zero", "zero", "euro."], vec![K, d, K, K]), "fifty zero zero euro.");
+        assert_eq!(guarded(&["in", "2020", "2020."], vec![K, d, K]), "in 2020 2020.");
+        // "one" beside a number word is a figure.
+        assert_eq!(guarded(&["one", "fifty", "one", "fifty."], vec![d, d, K, K]), "one fifty one fifty.");
+        // Said again after a pause, a figure is a stutter.
+        assert_eq!(guarded(&["Pick", "up", "2,", "2", "loaves."], vec![K, K, d, K, K]), "Pick up 2 loaves.");
+        // A word for word repeat of other words still goes.
+        assert_eq!(guarded(&["the", "the", "report."], vec![d, K, K]), "the report.");
+    }
+
+    #[test]
+    fn a_list_of_figures_is_not_a_false_start() {
+        let d = Label::Delete;
+        let words = ["minus", "eighteen,", "then", "minus", "fifteen,", "then", "minus", "six."];
+        assert_eq!(guarded(&words, vec![K, K, d, d, d, K, K, K]), "minus eighteen, then minus fifteen, then minus six.");
+    }
+
+    #[test]
+    fn a_figure_goes_with_a_correction_phrase() {
+        let d = Label::Delete;
+        let words = ["at", "three,", "no", "wait,", "four."];
+        assert_eq!(guarded(&words, vec![K, d, d, d, K]), "at four.");
+        let words = ["page", "twenty", "one,", "sorry,", "twenty", "two."];
+        assert_eq!(guarded(&words, vec![K, d, d, d, K, K]), "page twenty two.");
+        let words = ["for", "four,", "no,", "five", "people."];
+        assert_eq!(guarded(&words, vec![K, d, d, K, K]), "for five people.");
+        let words = ["is", "50,", "wait,", "45", "dollars."];
+        assert_eq!(guarded(&words, vec![K, d, d, K, K]), "is 45 dollars.");
+    }
+
+    #[test]
+    fn one_as_a_pronoun_is_not_a_figure() {
+        let d = Label::Delete;
+        let words = ["the", "red", "one,", "sorry,", "the", "blue", "one."];
+        assert_eq!(guarded(&words, vec![d, d, d, d, K, K, K]), "the blue one.");
+        let words = ["the", "one,", "the", "one", "with", "stripes."];
+        assert_eq!(guarded(&words, vec![d, d, K, K, K, K]), "the one with stripes.");
+        // "oh" on its own is an exclamation.
+        let words = ["Oh,", "oh,", "right."];
+        assert_eq!(guarded(&words, vec![d, K, K]), "oh, right.");
     }
 
     #[test]
