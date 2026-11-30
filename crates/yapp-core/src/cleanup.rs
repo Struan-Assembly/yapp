@@ -69,8 +69,10 @@ pub(crate) fn is_filler(w: &str) -> bool {
     let mut runs: Vec<char> = w.chars().collect();
     runs.dedup();
     let runs: String = runs.into_iter().collect();
+    // "err" is a word ("to err is human"); "er" and "errr" are sounds.
     matches!(runs.as_str(), "um" | "uh" | "er" | "erm" | "ah" | "hm" | "mm" | "m")
         && (runs != "m" || w.len() > 1)
+        && w != "err"
 }
 
 /// True when text so far ends a sentence, so the next word starts a new one.
@@ -223,6 +225,12 @@ pub fn clean_with_action(text: &str, remove_fillers: bool, spoken_commands: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn err_is_a_word() {
+        assert_eq!(clean("To err is human.", true, false), "To err is human.");
+        assert_eq!(clean("Er, we left.", true, false), "We left.");
+    }
 
     fn both(t: &str) -> String {
         clean(t, true, true)

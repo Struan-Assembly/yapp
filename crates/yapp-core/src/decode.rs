@@ -69,6 +69,9 @@ pub fn decode_file(path: &Path) -> Result<Vec<f32>> {
             Err(e) => bail!("decoding {name}: {e}"),
         };
         let rate = buf.spec().rate();
+        if rate == 0 {
+            bail!("{name} has a sample rate of 0");
+        }
         let s = stream.get_or_insert_with(|| Stream16k::new(rate));
         if s.from_rate != rate {
             bail!("{name} changes sample rate partway through");

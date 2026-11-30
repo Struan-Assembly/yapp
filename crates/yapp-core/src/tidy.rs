@@ -135,16 +135,50 @@ const MEANT: [&str; 6] = ["so", "well", "basically", "actually", "okay", "and"];
 /// seam fix on the word after it are undone. Without this the model, on text
 /// with little punctuation, cut a "for" out of "can do for you ask what you
 /// can do for your country".
+const UNCHANGED: Label = Label::Keep { punct: Punct::Keep, case: Case::Keep };
+
+/// Words of filler phrases, which [`keep_fillers`] puts back.
+const FILLER_WORDS: [&str; 16] =
+    ["um", "uh", "er", "erm", "hmm", "ah", "mm", "like", "you", "know", "i", "mean", "sort", "kind", "of", "basically"];
+
+/// Puts back deleted runs made only of filler words, for when the user has
+/// turned off Remove filler words: the model removes fillers too.
+pub fn keep_fillers(words: &[&str], labels: &mut [Label]) {
+    let core = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
+    let mut i = 0;
+    while i < labels.len() {
+        if labels[i] != Label::Delete {
+            i += 1;
+            continue;
+        }
+        let mut end = i;
+        while end < labels.len() && labels[end] == Label::Delete {
+            end += 1;
+        }
+        if words[i..end].iter().all(|w| FILLER_WORDS.contains(&core(w).as_str())) {
+            for l in &mut labels[i..end] {
+                *l = UNCHANGED;
+            }
+            if let Some(next) = labels.get_mut(end) {
+                *next = UNCHANGED;
+            }
+        }
+        i = end;
+    }
+}
+
 pub fn guard(words: &[&str], labels: &mut [Label]) {
     let core = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
     // Spoken commands are for the command rules that run after the model,
-    // which must see them whole.
+    // which must see them exactly as the recognizer wrote them: both words,
+    // and the pause before them, which the rules look for.
     for i in 0..words.len().saturating_sub(1) {
         if COMMANDS.contains(&(core(words[i]).as_str(), core(words[i + 1]).as_str())) {
             for l in &mut labels[i..i + 2] {
-                if *l == Label::Delete {
-                    *l = Label::Keep { punct: Punct::Keep, case: Case::Keep };
-                }
+                *l = UNCHANGED;
+            }
+            if let Some(Label::Keep { punct, .. }) = i.checked_sub(1).and_then(|p| labels.get_mut(p)) {
+                *punct = Punct::Keep;
             }
         }
     }
@@ -344,7 +378,9 @@ impl Tidy {
 
     /// Tidies text line by line, keeping line breaks. A line the model would
     /// gut (see [`acceptable`]) is left as it was.
-    pub fn run(&mut self, text: &str) -> Result<String> {
+    /// `keep_fillers` leaves um, uh, you know and the like in place, for when
+    /// Remove filler words is off.
+    pub fn run(&mut self, text: &str, keep_fillers: bool) -> Result<String> {
         let mut lines = Vec::new();
         for line in text.split('\n') {
             let words: Vec<&str> = line.split_whitespace().collect();
@@ -354,6 +390,9 @@ impl Tidy {
             }
             let mut labels = self.tag(&words)?;
             guard(&words, &mut labels);
+            if keep_fillers {
+                self::keep_fillers(&words, &mut labels);
+            }
             mend_seams(&words, &mut labels);
             lines.push(if acceptable(&words, &labels) { apply(&words, &labels) } else { line.to_string() });
         }
@@ -450,6 +489,27 @@ mod tests {
         let mut labels = [K, K, d, d, K, K];
         guard(&words, &mut labels);
         assert_eq!(labels, [K, K, K, K, K, K]);
+    }
+
+    #[test]
+    fn guard_keeps_the_punctuation_around_a_spoken_command() {
+        let none = Label::Keep { punct: Punct::None, case: Case::Keep };
+        let upper = Label::Keep { punct: Punct::None, case: Case::Upper };
+        let words = ["Thanks,", "new", "line.", "Bye."];
+        let mut labels = [none, upper, none, K];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [K, K, K, K]);
+    }
+
+    #[test]
+    fn fillers_stay_when_asked() {
+        let d = Label::Delete;
+        let up = Label::Keep { punct: Punct::Keep, case: Case::Upper };
+        let words = ["Um,", "you", "know,", "the", "the", "report."];
+        let mut labels = [d, d, d, up, d, K];
+        keep_fillers(&words, &mut labels);
+        // The fillers come back; the repeated "the" still goes.
+        assert_eq!(apply(&words, &labels), "Um, you know, the report.");
     }
 
     #[test]

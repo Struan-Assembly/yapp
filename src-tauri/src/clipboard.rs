@@ -74,7 +74,7 @@ mod imp {
 mod imp {
     use std::time::Duration;
 
-    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
         GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
@@ -146,12 +146,16 @@ mod imp {
                     let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { continue };
                     let ptr = GlobalLock(hg) as *mut u8;
                     if ptr.is_null() {
+                        let _ = GlobalFree(Some(hg));
                         continue;
                     }
                     std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
                     let _ = GlobalUnlock(hg);
-                    // On success the clipboard owns the memory.
-                    let _ = SetClipboardData(*f, Some(HANDLE(hg.0)));
+                    // On success the clipboard owns the memory; on failure
+                    // it is still ours to free.
+                    if SetClipboardData(*f, Some(HANDLE(hg.0))).is_err() {
+                        let _ = GlobalFree(Some(hg));
+                    }
                 }
             }
             let _ = CloseClipboard();

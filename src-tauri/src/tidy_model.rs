@@ -149,19 +149,32 @@ pub fn sha256(path: &Path) -> Result<String> {
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Downloads the model `remote` describes into a fresh folder, checks every
-/// file's hash, then swaps it in for the installed one. `before_swap` runs
-/// just before the swap, so the caller can drop a loaded model whose files
-/// would otherwise be in use.
+fn next_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("models").join("tidy.next")
+}
+
+/// Marks a staged model whose every file passed its hash check.
+const READY: &str = "ready";
+
+/// Downloads the model `remote` describes into a staging folder and checks
+/// every file's hash. A part left by an earlier attempt resumes only when it
+/// was for this same model. Call [`install`] next.
 pub fn download(
     data_dir: &Path,
     remote: &Manifest,
     cancel: Arc<AtomicBool>,
     progress: impl Fn(u64, u64),
-    before_swap: impl FnOnce(),
 ) -> Result<(), DownloadError> {
     let fail = |m: &str| DownloadError::Failed(m.to_string());
-    let next = data_dir.join("models").join("tidy.next");
+    let next = next_dir(data_dir);
+    let staged: Option<Manifest> =
+        std::fs::read_to_string(next.join(MANIFEST)).ok().and_then(|t| serde_json::from_str(&t).ok());
+    if staged.as_ref() != Some(remote) {
+        let _ = std::fs::remove_dir_all(&next);
+    }
+    std::fs::create_dir_all(&next).map_err(|_| fail("Couldn't save the tidy model."))?;
+    let _ = std::fs::remove_file(next.join(READY));
+    write_manifest(&next, remote).map_err(|_| fail("Couldn't save the tidy model."))?;
     let files: Vec<(&str, u64)> = remote.files.iter().map(|f| (f.name.as_str(), f.size)).collect();
     download_from(URL, &files, &next, cancel, IDLE_TIMEOUT, progress)?;
     for f in &remote.files {
@@ -170,9 +183,32 @@ pub fn download(
             return Err(fail("The tidy model download was damaged. Try again."));
         }
     }
-    write_manifest(&next, remote).map_err(|_| fail("Couldn't save the tidy model."))?;
-    before_swap();
-    swap(&next, &dir(data_dir)).map_err(|_| fail("Couldn't replace the tidy model. Restart Yapp and try again."))
+    std::fs::write(next.join(READY), b"").map_err(|_| fail("Couldn't save the tidy model."))?;
+    Ok(())
+}
+
+/// Swaps a downloaded, checked model in for the installed one. The caller
+/// must have released the loaded model, whose files may otherwise be in use.
+pub fn install(data_dir: &Path) -> Result<()> {
+    let next = next_dir(data_dir);
+    if !next.join(READY).is_file() {
+        bail!("no checked tidy model to install");
+    }
+    swap(&next, &dir(data_dir))?;
+    let _ = std::fs::remove_file(dir(data_dir).join(READY));
+    Ok(())
+}
+
+/// Installs a model that was downloaded and checked but couldn't be swapped
+/// in, for example because Windows still had a file open. Runs at start,
+/// before anything loads the model.
+pub fn finish_pending(data_dir: &Path) {
+    if next_dir(data_dir).join(READY).is_file() {
+        match install(data_dir) {
+            Ok(()) => log::info!("tidy: installed the model downloaded last time"),
+            Err(e) => log::warn!("tidy: couldn't install the downloaded model: {e:#}"),
+        }
+    }
 }
 
 /// Puts `next` in place of `current`, keeping `current` until `next` is in.
@@ -261,6 +297,21 @@ mod tests {
     }
 
     #[test]
+    fn only_a_checked_download_installs() {
+        let data = temp("pending");
+        install(&data, "tidy", "old");
+        install(&data, "tidy.next", "new");
+        assert!(super::install(&data).is_err());
+        finish_pending(&data);
+        assert_eq!(std::fs::read_to_string(dir(&data).join("config.json")).unwrap(), "config.json old");
+        std::fs::write(next_dir(&data).join(READY), b"").unwrap();
+        finish_pending(&data);
+        assert_eq!(std::fs::read_to_string(dir(&data).join("config.json")).unwrap(), "config.json new");
+        assert!(!dir(&data).join(READY).exists());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
     fn rejects_a_manifest_missing_a_file_or_naming_a_path() {
         let ok = |name: &str| File { name: name.into(), size: 1, sha256: String::new() };
         let mut m = Manifest { files: NEEDED.iter().map(|n| ok(n)).collect() };
@@ -279,7 +330,8 @@ mod tests {
     fn published_tidy_model_downloads_and_matches_its_manifest() {
         let data = temp("published");
         let remote = fetch().expect("manifest");
-        download(&data, &remote, Arc::new(AtomicBool::new(false)), |_, _| {}, || {}).expect("download");
+        download(&data, &remote, Arc::new(AtomicBool::new(false)), |_, _| {}).expect("download");
+        super::install(&data).expect("install");
         assert!(installed(&data));
         assert!(current(&data, &remote));
         let _ = std::fs::remove_dir_all(data);

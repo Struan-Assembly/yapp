@@ -15,6 +15,9 @@ pub fn read_mono(path: &std::path::Path) -> Result<(Vec<f32>, u32)> {
         let size = u32::from_le_bytes(data[pos + 4..pos + 8].try_into()?) as usize;
         let body = &data[pos + 8..(pos + 8 + size).min(data.len())];
         if id == b"fmt " {
+            if body.len() < 16 {
+                bail!("WAV format chunk is too short");
+            }
             let tag = u16::from_le_bytes(body[0..2].try_into()?);
             let channels = u16::from_le_bytes(body[2..4].try_into()?);
             let rate = u32::from_le_bytes(body[4..8].try_into()?);
@@ -22,6 +25,9 @@ pub fn read_mono(path: &std::path::Path) -> Result<(Vec<f32>, u32)> {
             format = Some((tag, channels, rate, bits));
         } else if id == b"data" {
             let (tag, channels, rate, bits) = format.context("data chunk before fmt chunk")?;
+            if rate == 0 {
+                bail!("WAV file has a sample rate of 0");
+            }
             let samples: Vec<f32> = match (tag, bits) {
                 (1, 16) => body
                     .chunks_exact(2)

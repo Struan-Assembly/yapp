@@ -8,6 +8,10 @@ pub fn resample(input: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
     if from_rate == to_rate || input.is_empty() {
         return input.to_vec();
     }
+    // A rate of 0 comes only from a broken file or device; it has no audio.
+    if from_rate == 0 || to_rate == 0 {
+        return Vec::new();
+    }
     let ratio = from_rate as f64 / to_rate as f64;
     // Low-pass at the lower of the two Nyquist frequencies.
     let cutoff = if ratio > 1.0 { 1.0 / ratio } else { 1.0 } * 0.97;

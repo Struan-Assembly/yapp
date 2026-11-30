@@ -201,7 +201,7 @@ pub fn shape(transcript: &str, opts: &Options, t: &mut Timings, action: &mut Opt
     // stays as is.
     let clock = Instant::now();
     let tidied = match opts.tidy.and_then(|m| m.lock().ok()) {
-        Some(mut tidy) => tidy.run(transcript).ok(),
+        Some(mut tidy) => tidy.run(transcript, !opts.remove_fillers).ok(),
         None => None,
     };
     let transcript = tidied.as_deref().unwrap_or(transcript);

@@ -144,6 +144,7 @@ fn fetch(
     part: PathBuf,
     size: u64,
     abandon: Arc<AtomicBool>,
+    writing: Arc<std::sync::Mutex<()>>,
     tx: mpsc::Sender<Msg>,
 ) {
     let send = |m: Msg| !abandon.load(Ordering::Relaxed) && tx.send(m).is_ok();
@@ -179,6 +180,13 @@ fn fetch(
                 return;
             }
         };
+        // Opening and writing happen under `writing`, which the caller takes
+        // after abandoning this worker, so a retry never shares the file
+        // with a worker that is still writing.
+        let lock = writing.lock().unwrap_or_else(|e| e.into_inner());
+        if abandon.load(Ordering::Relaxed) {
+            return;
+        }
         let opened = if append {
             std::fs::OpenOptions::new().append(true).open(&part)
         } else {
@@ -191,6 +199,7 @@ fn fetch(
                 return;
             }
         };
+        drop(lock);
         let mut got = if append { offset } else { 0 };
         if !send(Msg::Progress(got)) {
             return;
@@ -204,6 +213,7 @@ fn fetch(
                     return;
                 }
             };
+            let _lock = writing.lock().unwrap_or_else(|e| e.into_inner());
             if abandon.load(Ordering::Relaxed) {
                 return;
             }
@@ -277,17 +287,23 @@ pub fn download_from(
         }
         let part = dir.join(format!("{name}.part"));
         let abandon = Arc::new(AtomicBool::new(false));
+        let writing = Arc::new(std::sync::Mutex::new(()));
+        // Stops the worker and waits out a write it is in the middle of.
+        let stop = || {
+            abandon.store(true, Ordering::Relaxed);
+            drop(writing.lock().unwrap_or_else(|e| e.into_inner()));
+        };
         let (tx, rx) = mpsc::channel();
         {
-            let (client, url, part, abandon) =
-                (client.clone(), format!("{base_url}/{name}"), part.clone(), abandon.clone());
-            std::thread::spawn(move || fetch(client, url, part, size, abandon, tx));
+            let (client, url, part, abandon, writing) =
+                (client.clone(), format!("{base_url}/{name}"), part.clone(), abandon.clone(), writing.clone());
+            std::thread::spawn(move || fetch(client, url, part, size, abandon, writing, tx));
         }
         let mut last_heard = Instant::now();
         let mut last_report = 0u64;
         let fault = loop {
             if cancel.load(Ordering::Relaxed) {
-                abandon.store(true, Ordering::Relaxed);
+                stop();
                 return Err(DownloadError::Cancelled);
             }
             match rx.recv_timeout(POLL) {
@@ -302,7 +318,7 @@ pub fn download_from(
                 Ok(Msg::Fault(f)) => break Some(f),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if last_heard.elapsed() >= idle {
-                        abandon.store(true, Ordering::Relaxed);
+                        stop();
                         break Some(Fault::Stalled);
                     }
                 }

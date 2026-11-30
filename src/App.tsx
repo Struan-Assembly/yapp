@@ -223,10 +223,15 @@ export function App() {
     }
   }, [page]);
 
+  // The latest settings, so two quick changes don't both start from the
+  // same stale copy and the second undo the first.
+  const latest = useRef<Settings | null>(null);
+  latest.current = settings;
   const save = useCallback(
     (patch: Partial<Settings>) => {
-      if (!settings) return;
-      const next = { ...settings, ...patch };
+      if (!latest.current) return;
+      const next = { ...latest.current, ...patch };
+      latest.current = next;
       setSettings(next);
       api.saveSettings(next).catch((e) => {
         setError(String(e));
@@ -621,6 +626,11 @@ function useShortcutCapture(onChange: (keys: string[]) => void) {
     const onUp = (e: KeyboardEvent) => {
       e.preventDefault();
       down.current.delete(e.code);
+      // macOS WebKit sends no keyup for a key released while Command is
+      // held, so letting go of Command releases those keys too.
+      if (e.code.startsWith("Meta")) {
+        for (const k of [...down.current]) if (!isModifier(k)) down.current.delete(k);
+      }
       if (down.current.size === 0) {
         const keys = peak.current;
         // A shortcut needs a modifier or a function key, so plain typing
@@ -629,11 +639,15 @@ function useShortcutCapture(onChange: (keys: string[]) => void) {
         finish(ok ? keys : null);
       }
     };
+    // Focus leaving the window loses the keyups, so capture ends unchanged.
+    const onBlur = () => finish(null);
     window.addEventListener("keydown", onDown, true);
     window.addEventListener("keyup", onUp, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onDown, true);
       window.removeEventListener("keyup", onUp, true);
+      window.removeEventListener("blur", onBlur);
       api.setShortcutCapture(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -919,7 +933,7 @@ const TIDY_HINT = "Removes false starts, repeated words and what you corrected, 
  * installed before the tidy model existed. */
 function TidyRow(props: { model: ModelStatus; checked: boolean; onChange: (v: boolean) => void }) {
   const { model } = props;
-  if (!model.installed || model.tidyInstalled) {
+  if (!model.installed || (model.tidyInstalled && !model.tidyUpdate)) {
     return <ToggleRow id="tidy" title="Tidy speech" hint={TIDY_HINT} checked={props.checked} onChange={props.onChange} />;
   }
   const speech = model.total - model.tidySize;
@@ -1635,6 +1649,9 @@ function useMicTest(stopWhenGood = false) {
   const [level, setLevel] = useState(0);
   const [peak, setPeak] = useState<number | null>(null);
   const [started, setStarted] = useState(0);
+  // Re-renders on every poll: on a silent mic level and peak stay 0, which
+  // React skips, and the hint depends on how long the test has run.
+  const [, setTick] = useState(0);
 
   useEffect(() => {
     if (!testing) return;
@@ -1650,6 +1667,7 @@ function useMicTest(stopWhenGood = false) {
         best = Math.max(best, l / 4);
         setPeak(best);
       });
+      setTick((t) => t + 1);
       const age = Date.now() - begun;
       if (age > TEST_MS || (stopWhenGood && best >= GOOD_RMS && age > 3000)) setTesting(false);
     }, 60);
@@ -2057,6 +2075,7 @@ function TestLab(props: { onError: (e: string) => void; onCount: (n: number) => 
   const [runs, setRuns] = useState<Record<string, LabRerun> | null>(null);
   const [running, setRunning] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
+  const [confirmAll, setConfirmAll] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
 
   const load = useCallback(() => {
@@ -2074,25 +2093,43 @@ function TestLab(props: { onError: (e: string) => void; onCount: (n: number) => 
     const un = onLab(load);
     return () => {
       un.then((f) => f());
-      audio.current?.pause();
+      playToken.current++;
+      stopAudio();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
-  const play = async (id: string) => {
+  // Each press of Play gets a number; a clip still loading when another is
+  // pressed is dropped, so two never play at once.
+  const playToken = useRef(0);
+  const audioUrl = useRef<string | null>(null);
+  const stopAudio = () => {
     audio.current?.pause();
+    audio.current = null;
+    if (audioUrl.current) URL.revokeObjectURL(audioUrl.current);
+    audioUrl.current = null;
+  };
+
+  const play = async (id: string) => {
+    const token = ++playToken.current;
+    stopAudio();
     if (playing === id) return setPlaying(null);
     try {
       const bytes = await api.labAudio(id);
+      if (token !== playToken.current) return;
       const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
       const a = new Audio(url);
       a.onended = () => {
+        if (token !== playToken.current) return;
         setPlaying(null);
-        URL.revokeObjectURL(url);
+        stopAudio();
       };
       audio.current = a;
+      audioUrl.current = url;
       setPlaying(id);
       await a.play();
     } catch (e) {
+      if (token !== playToken.current) return;
       setPlaying(null);
       props.onError(String(e));
     }
@@ -2168,22 +2205,33 @@ function TestLab(props: { onError: (e: string) => void; onCount: (n: number) => 
       <section className="group">
         <div className="group-head">
           <h2>{clips?.length === 1 ? "1 recording" : `${clips?.length ?? 0} recordings`}</h2>
-          {clips && clips.length > 0 && (
-            <button
-              className="link"
-              onClick={() =>
-                api
-                  .labDeleteAll()
-                  .then(() => {
-                    setClips([]);
-                    setRuns(null);
-                  })
-                  .catch((e) => props.onError(String(e)))
-              }
-            >
-              Delete all
-            </button>
-          )}
+          {clips && clips.length > 0 &&
+            (confirmAll ? (
+              <span className="confirm-inline">
+                <button className="link" onClick={() => setConfirmAll(false)}>
+                  Keep
+                </button>
+                <button
+                  className="link danger"
+                  onClick={() =>
+                    api
+                      .labDeleteAll()
+                      .then(() => {
+                        setClips([]);
+                        setRuns(null);
+                        setConfirmAll(false);
+                      })
+                      .catch((e) => props.onError(String(e)))
+                  }
+                >
+                  Delete {clips.length === 1 ? "it" : `all ${clips.length}`}
+                </button>
+              </span>
+            ) : (
+              <button className="link" onClick={() => setConfirmAll(true)}>
+                Delete all
+              </button>
+            ))}
         </div>
         {clips && clips.length === 0 ? (
           <div className="card empty">

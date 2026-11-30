@@ -25,24 +25,31 @@ pub fn apply(text: &str, style: Style) -> String {
     }
 }
 
+/// The line breaks at the end of `text`, which "new line" or "new
+/// paragraph" said last leaves there.
+fn trailing_breaks(text: &str) -> String {
+    text[text.trim_end().len()..].chars().filter(|c| *c == '\n').collect()
+}
+
 fn sentences(text: &str) -> String {
     let body = text.trim_end();
-    let Some(i) = body.find(char::is_alphanumeric) else { return body.to_string() };
+    let Some(i) = body.find(char::is_alphanumeric) else { return body.to_string() + &trailing_breaks(text) };
     let first = body[i..].chars().next().unwrap_or_default();
     let mut out = format!("{}{}{}", &body[..i], first.to_uppercase(), &body[i + first.len_utf8()..]);
     if out.ends_with(char::is_alphanumeric) {
         out.push('.');
     }
-    out
+    out + &trailing_breaks(text)
 }
 
 fn casual(text: &str) -> String {
     let body = text.trim_end();
-    match body.strip_suffix('.') {
+    let out = match body.strip_suffix('.') {
         // "etc..." and "..." keep their dots.
         Some(rest) if !rest.ends_with('.') && !ends_with_abbreviation(rest) => rest.to_string(),
         _ => body.to_string(),
-    }
+    };
+    out + &trailing_breaks(text)
 }
 
 /// "p.m", "e.g", "U.S": the last word is single letters joined by dots.
@@ -121,6 +128,12 @@ fn tokens(text: &str) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_break_said_last_is_kept() {
+        assert_eq!(apply("see you then\n", Style::Sentences), "See you then.\n");
+        assert_eq!(apply("See you then.\n\n", Style::Casual), "See you then\n\n");
+    }
 
     #[test]
     fn sentences_start_with_a_capital_and_end_with_punctuation() {

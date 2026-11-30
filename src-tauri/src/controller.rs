@@ -184,6 +184,9 @@ pub struct Controller {
     tidy: Mutex<Option<Arc<Mutex<Tidy>>>>,
     /// The published tidy model's manifest, once read.
     tidy_remote: Mutex<Option<tidy_model::Manifest>>,
+    /// Counts tidy downloads started, so a slow startup check never writes
+    /// over what a download found.
+    tidy_downloads: std::sync::atomic::AtomicUsize,
     background: Mutex<Option<Background>>,
     model: Mutex<ModelStatus>,
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
@@ -203,6 +206,7 @@ impl Controller {
         let settings = settings::load(&config_dir(&app));
         let installed = models::is_installed(&data_dir(&app));
         tidy_model::migrate(&data_dir(&app));
+        tidy_model::finish_pending(&data_dir(&app));
         let tidy_installed = tidy_model::installed(&data_dir(&app));
         Arc::new(Self {
             app,
@@ -213,6 +217,7 @@ impl Controller {
             engine: Mutex::new(None),
             tidy: Mutex::new(None),
             tidy_remote: Mutex::new(None),
+            tidy_downloads: std::sync::atomic::AtomicUsize::new(0),
             background: Mutex::new(None),
             model: Mutex::new(ModelStatus {
                 installed,
@@ -390,12 +395,17 @@ impl Controller {
     }
 
     pub fn update_settings(&self, new: Settings) -> anyhow::Result<()> {
-        settings::save(&config_dir(&self.app), &new)?;
-        if let Some(h) = self.hotkey.get() {
-            h.set_shortcut(new.shortcut.clone());
-        }
         let keep_history = new.keep_history;
-        *self.settings.lock().unwrap() = new;
+        {
+            // Saved under the lock, so the file and memory always end on the
+            // same change when two arrive together.
+            let mut current = self.settings.lock().unwrap();
+            settings::save(&config_dir(&self.app), &new)?;
+            if let Some(h) = self.hotkey.get() {
+                h.set_shortcut(new.shortcut.clone());
+            }
+            *current = new;
+        }
         if !keep_history {
             self.clear_history();
         }
@@ -819,10 +829,26 @@ impl Controller {
         guard.clone()
     }
 
+    /// Swaps a downloaded tidy model in. Holds the model lock throughout, so
+    /// no dictation loads a half-moved model, and first waits for dictations
+    /// already using the old model to let go of it: on Windows its files
+    /// can't be moved while open.
+    fn install_tidy(&self) -> anyhow::Result<()> {
+        let mut guard = self.tidy.lock().unwrap();
+        if let Some(old) = guard.take() {
+            let until = Instant::now() + Duration::from_secs(10);
+            while Arc::strong_count(&old) > 1 && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        tidy_model::install(&data_dir(&self.app))
+    }
+
     /// Reads the published tidy manifest in the background, to size the
     /// download and to offer Update when a newer model is out.
     pub fn check_tidy_update(self: &Arc<Self>) {
         let this = self.clone();
+        let downloads = self.tidy_downloads.load(Ordering::SeqCst);
         std::thread::spawn(move || {
             let remote = match tidy_model::fetch() {
                 Ok(m) => m,
@@ -836,6 +862,10 @@ impl Controller {
             log::info!("tidy: published model {}", if update { "is newer" } else { "matches" });
             {
                 let mut m = this.model.lock().unwrap();
+                // A download that started meanwhile knows better.
+                if m.downloading || this.tidy_downloads.load(Ordering::SeqCst) != downloads {
+                    return;
+                }
                 m.tidy_size = remote.size();
                 m.total = models::speech_size() + remote.size();
                 m.tidy_update = update;
@@ -1053,8 +1083,10 @@ impl Controller {
                 return;
             }
             m.downloading = true;
+            m.downloaded = 0;
             m.error = None;
         }
+        self.tidy_downloads.fetch_add(1, Ordering::SeqCst);
         let cancel = Arc::new(AtomicBool::new(false));
         *self.cancel_download.lock().unwrap() = Some(cancel.clone());
         self.emit_model();
@@ -1075,14 +1107,15 @@ impl Controller {
                 result = match cached.map(Ok).unwrap_or_else(tidy_model::fetch) {
                     Ok(remote) => {
                         this.model.lock().unwrap().total = speech + remote.size();
-                        let r = tidy_model::download(
-                            &data,
-                            &remote,
-                            cancel,
-                            |done, _| report(speech + done),
-                            // The loaded model's files are about to be replaced.
-                            || *this.tidy.lock().unwrap() = None,
-                        );
+                        let r = tidy_model::download(&data, &remote, cancel, |done, _| report(speech + done))
+                            .and_then(|()| {
+                                this.install_tidy().map_err(|e| {
+                                    log::warn!("tidy: couldn't swap in the new model: {e:#}");
+                                    models::DownloadError::Failed(
+                                        "The new tidy model is downloaded and goes in when Yapp restarts.".into(),
+                                    )
+                                })
+                            });
                         *this.tidy_remote.lock().unwrap() = Some(remote);
                         r
                     }

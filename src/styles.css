@@ -2028,3 +2028,13 @@ body.overlay {
   flex: none;
   white-space: nowrap;
 }
+
+/* Delete all in the Test lab asks once, in place. */
+.confirm-inline {
+  display: inline-flex;
+  gap: 14px;
+}
+
+.link.danger {
+  color: var(--coral-ink);
+}
