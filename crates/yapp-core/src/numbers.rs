@@ -409,21 +409,25 @@ pub fn convert(text: &str, protected: &[String]) -> String {
         // A time: "at five twenty six", "it's twelve, forty-five." (the
         // recognizer sometimes puts a comma after the hour), "nine fifteen pm".
         let after = |end: usize| lower.get(end).map(|w| w.trim_end_matches('.')).filter(|_| toks[end - 1].trail == 0);
-        let cued_before = prev.is_some_and(|p| TIME_BEFORE.contains(&p)) && toks[i].lead == 0;
+        // "it is" counts as "it's".
+        let it_is = prev == Some("is") && i >= 2 && lower[i - 2] == "it" && toks[i - 2].trail == 0;
+        let cued_before = (it_is || prev.is_some_and(|p| TIME_BEFORE.contains(&p))) && toks[i].lead == 0;
+        let cued_after = |end: usize| after(end).is_some_and(|w| TIME_AFTER.contains(&w));
         let mut clock = None;
-        if !named && (cued_before || after(end).is_some_and(|w| TIME_AFTER.contains(&w))) {
+        if !named && (cued_before || cued_after(end)) {
             if !after(end).is_some_and(|w| AMOUNTS.contains(&w)) {
                 clock = time(&ws).map(|t| (end, t));
             }
-            // The hour alone, a comma, then minutes that end the sentence or
-            // come before "pm".
+        }
+        // The hour alone, a comma, then minutes: after a cue when they end the
+        // sentence, or before "pm" with no cue: "twelve, forty-five pm".
+        if !named && clock.is_none() && ws.len() == 1 && end < toks.len() && !parts[end].is_empty() {
             let comma = &text[toks[end - 1].end - toks[end - 1].trail..toks[end - 1].end];
-            if clock.is_none() && cued_before && ws.len() == 1 && comma == "," && end < toks.len() && !parts[end].is_empty() {
-                let end2 = run_end(end);
+            let end2 = run_end(end);
+            if comma == "," {
                 let last = &toks[end2 - 1];
-                let closes = last.trail > 0 && !text[last.end - last.trail..last.end].starts_with(',')
-                    || end2 == toks.len()
-                    || after(end2).is_some_and(|w| TIME_AFTER.contains(&w));
+                let ends = last.trail > 0 && !text[last.end - last.trail..last.end].starts_with(',') || end2 == toks.len();
+                let closes = cued_before && ends || cued_after(end2);
                 let mut both = ws.clone();
                 both.extend(parts[end..end2].iter().flatten().copied());
                 if closes && !named_at(end, end2) {
@@ -515,6 +519,9 @@ mod tests {
         assert_eq!(n("Lunch is eleven forty five am."), "Lunch is 11:45 am.");
         assert_eq!(n("We land six twenty p.m. local."), "We land 6:20 p.m. local.");
         assert_eq!(n("It's twelve, forty-five pm."), "It's 12:45 pm.");
+        assert_eq!(n("It is twelve, forty-five PM."), "It is 12:45 PM.");
+        assert_eq!(n("Twelve, forty-five PM works."), "12:45 PM works.");
+        assert_eq!(n("It is five twenty six."), "It is 5:26.");
     }
 
     #[test]
@@ -530,6 +537,9 @@ mod tests {
             "Be there at thirteen twenty.",
             "It's three sixty.",
             "At three, then four.",
+            "It is one fifty dollars.",
+            "Twelve, forty-five people.",
+            "This is five twenty.",
         ] {
             assert!(!n(said).contains(':'), "{said} → {}", n(said));
         }
