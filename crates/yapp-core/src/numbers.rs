@@ -2,8 +2,9 @@
 //! ("eleven percent" → "11%"), years ("twenty nineteen" → "2019"), codes
 //! ("Q four" → "Q4"), decimals ("two point five" → "2.5") and numbers of two
 //! or more words from 10 up ("seventy five" → "75", "ninety four million" →
-//! "94 million"). Everything else stays as words: "one of them", "ten times
-//! better", "three thirty", "one two three". A wrong number is worse than a
+//! "94 million") and times after "at", "it's" or before "pm" ("at three
+//! thirty" → "at 3:30"). Everything else stays as words: "one of them", "ten
+//! times better", "it costs one fifty", "one two three". A wrong number is worse than a
 //! number left in words, so anything that does not parse as a whole is left
 //! alone.
 
@@ -114,6 +115,67 @@ fn year(ws: &[&str]) -> Option<u64> {
         Some((v, n)) if v >= 10 && 1 + n == ws.len() => Some(century * 100 + v),
         _ => None,
     }
+}
+
+/// "five twenty six" → "5:26", "nine oh five" → "9:05": an hour from one to
+/// twelve, then minutes.
+fn time(ws: &[&str]) -> Option<String> {
+    let hour = match *ws.first()? {
+        "ten" => 10,
+        "eleven" => 11,
+        "twelve" => 12,
+        w => unit(w).filter(|u| *u > 0)?,
+    };
+    let minutes = match ws[1..] {
+        ["oh", u] => unit(u).filter(|u| *u > 0)?,
+        _ => match below100(ws, 1) {
+            Some((v, n)) if (10..60).contains(&v) && 1 + n == ws.len() => v,
+            _ => return None,
+        },
+    };
+    Some(format!("{hour}:{minutes:02}"))
+}
+
+/// Words before a time that make it one: "at five thirty", "it's nine
+/// fifteen". Not "is" or "about", which as often come before a price.
+const TIME_BEFORE: [&str; 6] = ["at", "it's", "by", "until", "till", "around"];
+/// Words after a time that make it one, with their dots dropped.
+const TIME_AFTER: [&str; 4] = ["am", "pm", "a.m", "p.m"];
+/// Words after a number that make it a price or an amount, never a time.
+const AMOUNTS: [&str; 8] = ["dollars", "dollar", "euro", "euros", "pounds", "cents", "percent", "bucks"];
+
+const ORDINALS: [&str; 19] = [
+    "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
+    "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth",
+];
+const MONTHS: [&str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+    "December",
+];
+
+/// A day of the month in words: "sixth", "twentieth", "twenty sixth".
+fn ordinal(ws: &[&str]) -> Option<u64> {
+    let day = |w: &str| ORDINALS.iter().position(|o| *o == w).map(|i| i as u64 + 1);
+    match *ws {
+        ["twentieth"] => Some(20),
+        ["thirtieth"] => Some(30),
+        [w] => day(w),
+        ["twenty", w] => day(w).filter(|d| *d < 10).map(|d| 20 + d),
+        ["thirty", "first"] => Some(31),
+        _ => None,
+    }
+}
+
+/// 26 as "26th", 1 as "1st".
+fn with_suffix(d: u64) -> String {
+    let suffix = match (d % 10, d % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{d}{suffix}")
 }
 
 /// 1234567 as "1,234,567". Under 10,000 there is no comma, so "two
@@ -270,28 +332,63 @@ pub fn convert(text: &str, protected: &[String]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pos = 0;
     let mut i = 0;
+    let month = |k: usize| toks.get(k).is_some_and(|t| MONTHS.contains(&core(t)));
+    // A day in words, from one token ("sixth", "twenty-sixth") or two
+    // ("twenty sixth"), with no punctuation inside: its value and end.
+    let day_at = |k: usize| -> Option<(u64, usize)> {
+        let one: Vec<&str> = lower.get(k)?.split('-').collect();
+        if toks[k].lead > 0 || guarded[k] {
+            return None;
+        }
+        if let Some(d) = ordinal(&one) {
+            return Some((d, k + 1));
+        }
+        let two = [lower[k].as_str(), lower.get(k + 1)?.as_str()];
+        (toks[k].trail == 0 && toks[k + 1].lead == 0 && !guarded[k + 1]).then_some(())?;
+        ordinal(&two).map(|d| (d, k + 2))
+    };
     while i < toks.len() {
+        // "January twenty sixth" → "January 26th", "the twenty first of
+        // March" → "the 21st of March". Elsewhere an ordinal stays a word.
+        let day = day_at(i).filter(|&(_, e)| {
+            // "May second thoughts" opens with the verb, not the month.
+            i > 0 && month(i - 1) && toks[i - 1].trail == 0 && !(core(&toks[i - 1]) == "May" && starts_sentence(i - 1))
+                || toks[e - 1].trail == 0 && lower.get(e).is_some_and(|w| w == "of") && toks[e].trail == 0 && month(e + 1)
+        });
+        if let Some((d, e)) = day {
+            let (a, b) = (&toks[i], &toks[e - 1]);
+            out.push_str(&text[pos..a.start + a.lead]);
+            out.push_str(&with_suffix(d));
+            pos = b.end - b.trail;
+            i = e;
+            continue;
+        }
         if parts[i].is_empty() || !number_word(parts[i][0]) || guarded[i] {
             i += 1;
             continue;
         }
         // The run: tokens of number words with no punctuation between them.
-        let mut end = i + 1;
-        while end < toks.len()
-            && !parts[end].is_empty()
-            && !guarded[end]
-            && toks[end - 1].trail == 0
-            && toks[end].lead == 0
-        {
-            end += 1;
-        }
+        let run_end = |i: usize| {
+            let mut end = i + 1;
+            while end < toks.len()
+                && !parts[end].is_empty()
+                && !guarded[end]
+                && toks[end - 1].trail == 0
+                && toks[end].lead == 0
+            {
+                end += 1;
+            }
+            end
+        };
+        let mut end = run_end(i);
         // A run cannot end on a word that only joins ("and", "point", "per").
         while end > i + 1 && matches!(parts[end - 1].as_slice(), [w] if matches!(*w, "and" | "point" | "per")) {
             end -= 1;
         }
         let ws: Vec<&str> = parts[i..end].iter().flatten().copied().collect();
         // A capital inside the sentence marks a name: "Twenty One Pilots".
-        let named = (i..end).any(|k| core(&toks[k]).starts_with(char::is_uppercase) && !starts_sentence(k));
+        let named_at = |a: usize, b: usize| (a..b).any(|k| core(&toks[k]).starts_with(char::is_uppercase) && !starts_sentence(k));
+        let named = named_at(i, end);
         let prev = i.checked_sub(1).map(|p| lower[p].as_str());
         let percentage = toks[end - 1].trail == 0 && lower.get(end).is_some_and(|w| w == "percentage");
         // "Q four", "H one": a capital letter, then a number under 100.
@@ -309,7 +406,35 @@ pub fn convert(text: &str, protected: &[String]) -> String {
             ["zero"] => Some(0),
             _ => cardinal(&ws, 0).filter(|c| c.used == ws.len() && c.value < 100).map(|c| c.value),
         });
-        let replacement = if named {
+        // A time: "at five twenty six", "it's twelve, forty-five." (the
+        // recognizer sometimes puts a comma after the hour), "nine fifteen pm".
+        let after = |end: usize| lower.get(end).map(|w| w.trim_end_matches('.')).filter(|_| toks[end - 1].trail == 0);
+        let cued_before = prev.is_some_and(|p| TIME_BEFORE.contains(&p)) && toks[i].lead == 0;
+        let mut clock = None;
+        if !named && (cued_before || after(end).is_some_and(|w| TIME_AFTER.contains(&w))) {
+            if !after(end).is_some_and(|w| AMOUNTS.contains(&w)) {
+                clock = time(&ws).map(|t| (end, t));
+            }
+            // The hour alone, a comma, then minutes that end the sentence or
+            // come before "pm".
+            let comma = &text[toks[end - 1].end - toks[end - 1].trail..toks[end - 1].end];
+            if clock.is_none() && cued_before && ws.len() == 1 && comma == "," && end < toks.len() && !parts[end].is_empty() {
+                let end2 = run_end(end);
+                let last = &toks[end2 - 1];
+                let closes = last.trail > 0 && !text[last.end - last.trail..last.end].starts_with(',')
+                    || end2 == toks.len()
+                    || after(end2).is_some_and(|w| TIME_AFTER.contains(&w));
+                let mut both = ws.clone();
+                both.extend(parts[end..end2].iter().flatten().copied());
+                if closes && !named_at(end, end2) {
+                    clock = time(&both).map(|t| (end2, t));
+                }
+            }
+        }
+        let replacement = if let Some((e, t)) = clock {
+            end = e;
+            Some((i, t))
+        } else if named {
             None
         } else if let (Some(p), Some(v)) = (code_letter, code) {
             Some((p, format!("{}{v}", core(&toks[p]))))
@@ -381,6 +506,63 @@ mod tests {
     }
 
     #[test]
+    fn times() {
+        assert_eq!(n("Meet at three thirty."), "Meet at 3:30.");
+        assert_eq!(n("It's twelve, forty-five."), "It's 12:45.");
+        assert_eq!(n("What time is it? It's five twenty six."), "What time is it? It's 5:26.");
+        assert_eq!(n("The call is at nine oh five tomorrow."), "The call is at 9:05 tomorrow.");
+        assert_eq!(n("Back by ten fifteen."), "Back by 10:15.");
+        assert_eq!(n("Lunch is eleven forty five am."), "Lunch is 11:45 am.");
+        assert_eq!(n("We land six twenty p.m. local."), "We land 6:20 p.m. local.");
+        assert_eq!(n("It's twelve, forty-five pm."), "It's 12:45 pm.");
+    }
+
+    #[test]
+    fn leaves_what_only_looks_like_a_time() {
+        for said in [
+            "It costs one fifty.",
+            "The price is five twenty.",
+            "I have five twenty dollar bills.",
+            "Sell at five twenty dollars.",
+            "It's one fifty percent.",
+            "At twelve, forty-five people came.",
+            "At twelve, forty-five, and sixty.",
+            "Be there at thirteen twenty.",
+            "It's three sixty.",
+            "At three, then four.",
+        ] {
+            assert!(!n(said).contains(':'), "{said} → {}", n(said));
+        }
+    }
+
+    #[test]
+    fn days_of_the_month() {
+        assert_eq!(n("January twenty sixth, twenty twenty six."), "January 26th, 2026.");
+        assert_eq!(n("Due March first."), "Due March 1st.");
+        assert_eq!(n("On June twenty-second we ship."), "On June 22nd we ship.");
+        assert_eq!(n("The twenty first of March."), "The 21st of March.");
+        assert_eq!(n("By the third of May."), "By the 3rd of May.");
+        assert_eq!(n("July thirty first and August twelfth."), "July 31st and August 12th.");
+        assert_eq!(n("January twenty six, twenty twenty six."), "January 26, 2026.");
+    }
+
+    #[test]
+    fn leaves_ordinals_that_are_not_dates() {
+        for said in [
+            "First of all, thanks.",
+            "Wait a second.",
+            "The third option.",
+            "It came in twenty first.",
+            "The second of them.",
+            "We march twenty first.",
+            "January, first we plan.",
+            "May second thoughts come.",
+        ] {
+            assert_eq!(n(said), said);
+        }
+    }
+
+    #[test]
     fn decimals() {
         assert_eq!(n("Version three point one four is out."), "Version 3.14 is out.");
         assert_eq!(n("Use node twenty two point oh."), "Use node 22.0.");
@@ -397,12 +579,11 @@ mod tests {
             "Let's play twenty questions.",
             "Count one two three.",
             "Five six seven eight.",
-            "Meet at three thirty.",
+            "Meet three thirty.",
             "It costs one fifty.",
             "At one point five of us left.",
             "About a hundred people.",
             "Twelve hundred is the limit.",
-            "The twenty first of March.",
             "We said five and six.",
             "Above two hundred zero zero.",
             "A four page memo.",
