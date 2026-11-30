@@ -170,16 +170,53 @@ pub fn guard(words: &[&str], labels: &mut [Label]) {
     }
 }
 
-/// Whether a tidied line is safe to use instead of the original: the model
-/// may delete at most half the words of a line with more than three, and must
-/// leave something when the line had real words. A line made only of fillers
-/// is left to the filler rules.
+/// Whether a tidied line is safe to use instead of the original: something
+/// must be left, and a long line may lose at most half its words. Up to four
+/// words may go from any line, since a short dictation can be mostly a
+/// correction: "Tuesday. No wait. Thursday." keeps one word of four.
 pub fn acceptable(words: &[&str], labels: &[Label]) -> bool {
     let deleted = labels.iter().filter(|l| **l == Label::Delete).count();
     if deleted == words.len() {
         return false;
     }
-    words.len() <= 3 || deleted * 2 <= words.len()
+    deleted <= 4 || deleted * 2 <= words.len()
+}
+
+/// Small words that start a sentence only because a deleted part before them
+/// ended with a full stop: "Send it to Alex. Sorry. To Jordan." keeps "To",
+/// which reads "Send it To Jordan.". Names are never in this list.
+const LOWER_AFTER_SEAM: [&str; 24] = [
+    "to", "for", "with", "from", "at", "on", "in", "of", "by", "the", "a", "an", "and", "or", "but", "my", "your",
+    "our", "their", "his", "her", "its", "this", "that",
+];
+
+/// Lowercases a kept small word that the recognizer capitalised after a
+/// sentence that was then deleted, when the kept text before it runs on.
+pub fn mend_seams(words: &[&str], labels: &mut [Label]) {
+    let mut last_kept: Option<usize> = None;
+    for i in 0..words.len() {
+        if labels[i] == Label::Delete {
+            continue;
+        }
+        let after_deleted_stop = i > 0
+            && labels[i - 1] == Label::Delete
+            && words[i - 1].trim_end_matches(['"', '\'', ')']).ends_with(['.', '?', '!']);
+        let runs_on = last_kept.is_some_and(|k| {
+            let ends = match labels[k] {
+                Label::Keep { punct: Punct::Set(c), .. } => ".?!".contains(c),
+                Label::Keep { punct: Punct::None, .. } => false,
+                _ => words[k].ends_with(['.', '?', '!']),
+            };
+            !ends
+        });
+        let core = words[i].trim_end_matches([',', '.', '?', '!']);
+        if after_deleted_stop && runs_on && LOWER_AFTER_SEAM.contains(&core.to_lowercase().as_str()) {
+            if let Label::Keep { punct, case: Case::Keep | Case::Upper } = labels[i] {
+                labels[i] = Label::Keep { punct, case: Case::Lower };
+            }
+        }
+        last_kept = Some(i);
+    }
 }
 
 /// The label for one word from its logits: delete only when the model gives
@@ -302,6 +339,7 @@ impl Tidy {
             }
             let mut labels = self.tag(&words)?;
             guard(&words, &mut labels);
+            mend_seams(&words, &mut labels);
             lines.push(if acceptable(&words, &labels) { apply(&words, &labels) } else { line.to_string() });
         }
         Ok(lines.join("\n"))
@@ -391,11 +429,31 @@ mod tests {
     }
 
     #[test]
+    fn lowercases_a_small_word_left_capitalised_by_a_deleted_sentence() {
+        let d = Label::Delete;
+        let words = ["Send", "it", "to", "Alex.", "Sorry.", "To", "Jordan."];
+        let mut labels = [K, K, d, d, d, K, K];
+        mend_seams(&words, &mut labels);
+        assert_eq!(apply(&words, &labels), "Send it to Jordan.");
+        // A name stays, and so does a word after kept text that ends a sentence.
+        let words = ["Ask", "Alex.", "Sorry.", "Jordan."];
+        let mut labels = [K, d, d, K];
+        mend_seams(&words, &mut labels);
+        assert_eq!(apply(&words, &labels), "Ask Jordan.");
+        let words = ["Done.", "Um.", "The", "end."];
+        let mut labels = [K, d, K, K];
+        mend_seams(&words, &mut labels);
+        assert_eq!(apply(&words, &labels), "Done. The end.");
+    }
+
+    #[test]
     fn refuses_to_gut_a_line() {
         let d = Label::Delete;
         let words = ["one", "two", "three", "four", "five"];
-        assert!(!acceptable(&words, &[d, d, d, K, K]));
-        assert!(acceptable(&words, &[d, d, K, K, K]));
+        assert!(acceptable(&words, &[d, d, d, K, K]));
+        let long = ["w"; 10];
+        assert!(!acceptable(&long, &[d, d, d, d, d, d, K, K, K, K]));
+        assert!(acceptable(&["Tuesday.", "No", "wait.", "Thursday."], &[d, d, d, K]));
         assert!(!acceptable(&["Um."], &[d]));
         assert!(acceptable(&["the", "the", "end."], &[d, K, K]));
     }

@@ -1,0 +1,8 @@
+{"in": "Tuesday. No wait. Thursday.", "out": "Thursday."}
+{"in": "Tuesday. No, wait, Thursday.", "out": "Thursday."}
+{"in": "Tuesday. Cancel that. Thursday.", "out": "Thursday."}
+{"in": "Tuesday, sorry, Thursday.", "out": "Thursday."}
+{"in": "Send it to Alex. Sorry. To Jordan.", "out": "Send it to Jordan."}
+{"in": "Send it to Alex, sorry, to Jordan.", "out": "Send it to Jordan."}
+{"in": "Meet on Tuesday. No wait. Thursday.", "out": "Meet on Thursday."}
+{"in": "Book it for Tuesday. Cancel that. Thursday.", "out": "Book it for Thursday."}

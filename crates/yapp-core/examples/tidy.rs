@@ -27,6 +27,7 @@ fn main() -> anyhow::Result<()> {
         let words: Vec<&str> = said.split_whitespace().collect();
         let mut labels = model.tag(&words)?;
         tidy::guard(&words, &mut labels);
+        tidy::mend_seams(&words, &mut labels);
         let got = if tidy::acceptable(&words, &labels) { tidy::apply(&words, &labels) } else { said.to_string() };
         let us = clock.elapsed().as_micros();
         time += us;

@@ -18,7 +18,8 @@ WORD = re.compile(r"^([A-Za-z0-9][A-Za-z0-9'’-]*)([,.?!]?)$")
 
 FILLERS = ["um", "uh", "er", "hmm", "erm", "uh", "um"]
 PHRASE_FILLERS = [["you", "know"], ["I", "mean"], ["like"], ["sort", "of"], ["kind", "of"], ["basically"], ["so"], ["well"]]
-EDITS = [["no", "wait"], ["sorry"], ["I", "mean"], ["actually"], ["no"], ["or", "rather"], ["no", "no"], ["wait"], ["let", "me", "rephrase"]]
+EDITS = [["no", "wait"], ["sorry"], ["I", "mean"], ["actually"], ["no"], ["or", "rather"], ["no", "no"], ["wait"], ["let", "me", "rephrase"],
+         ["cancel", "that"], ["never", "mind"], ["make", "that"], ["correction"], ["no", "sorry"], ["sorry", "I", "mean"], ["change", "that", "to"], ["not"]]
 CATEGORIES = [
     ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
@@ -219,6 +220,25 @@ def add_correction(toks, at=None):
     return True
 
 
+def short_correction():
+    """A dictation that is only a correction: "Tuesday. No wait. Thursday."."""
+    cat = random.choice(CATEGORIES)
+    right, wrong = random.sample(cat, 2)
+    edit = random.choice(EDITS)
+    stop = random.choice([",", "."])
+    toks = [Tok(cap(wrong), stop)]
+    for j, w in enumerate(edit):
+        toks.append(Tok(cap(w) if (j == 0 and stop == ".") else w, ""))
+    toks[-1].trail = random.choice([",", "."])
+    end = random.choice([".", ".", "?", ""])
+    after_stop = toks[-1].trail == "."
+    toks.append(Tok(cap(right) if after_stop or right[:1].isupper() else right, end, (cap(right), end)))
+    labels = [label(t) for t in toks]
+    if None in labels:
+        return None
+    return {"words": [t.core + t.trail for t in toks], "labels": labels, "target": cap(right) + end, "ops": ["short_correction"]}
+
+
 def build(words):
     toks = [Tok(c, p, (c, p)) for c, p in words]
     ops = []
@@ -272,7 +292,7 @@ def main():
     n = bad = 0
     with open(out, "w") as f:
         for words in sentences(count * 2):
-            ex = build(words)
+            ex = short_correction() if random.random() < 0.03 else build(words)
             if ex is None:
                 bad += 1
                 continue
