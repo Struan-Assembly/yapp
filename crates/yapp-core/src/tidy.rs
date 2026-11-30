@@ -121,7 +121,12 @@ fn lower_first(w: &str) -> String {
 const COMMANDS: [(&str, &str); 5] =
     [("new", "line"), ("new", "paragraph"), ("scratch", "that"), ("press", "enter"), ("press", "tab")];
 
-const FILLERS: [&str; 9] = ["um", "uh", "er", "erm", "hmm", "ah", "mm", "like", "so"];
+const FILLERS: [&str; 8] = ["um", "uh", "er", "erm", "hmm", "ah", "mm", "like"];
+
+/// Words people mean to write even when they open a sentence: never deleted
+/// on their own. The model learned to drop "So," and cut it from "And so, my
+/// fellow Americans".
+const MEANT: [&str; 6] = ["so", "well", "basically", "actually", "okay", "and"];
 
 /// Puts back deletions the transcript gives no sign of. A speech recognizer
 /// sets a false start or a correction off with a comma or a full stop, so a
@@ -154,6 +159,16 @@ pub fn guard(words: &[&str], labels: &mut [Label]) {
             end += 1;
         }
         let run = &words[i..end];
+        if run.iter().all(|w| MEANT.contains(&core(w).as_str())) {
+            for l in &mut labels[i..end] {
+                *l = Label::Keep { punct: Punct::Keep, case: Case::Keep };
+            }
+            if let Some(next) = labels.get_mut(end) {
+                *next = Label::Keep { punct: Punct::Keep, case: Case::Keep };
+            }
+            i = end;
+            continue;
+        }
         let punctuated = run.last().is_some_and(|w| w.ends_with([',', '.', '?', '!']));
         let fillers = run.iter().all(|w| FILLERS.contains(&core(w).as_str()));
         let repeated = end + run.len() <= words.len()
@@ -417,6 +432,15 @@ mod tests {
         let mut labels = [d, K, K];
         guard(&words, &mut labels);
         assert_eq!(labels, [d, K, K]);
+    }
+
+    #[test]
+    fn guard_keeps_so_and_well() {
+        let d = Label::Delete;
+        let words = ["And", "so,", "my", "fellow", "Americans."];
+        let mut labels = [K, d, K, K, K];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [K, K, K, K, K]);
     }
 
     #[test]

@@ -126,6 +126,8 @@ pub struct ModelStatus {
     pub installed: bool,
     /// The tidy model, which a speech model installed before it may lack.
     pub tidy_installed: bool,
+    /// An earlier tidy model is in use and the current one can be downloaded.
+    pub tidy_update: bool,
     /// Bytes of the tidy model alone, for its own download.
     pub tidy_size: u64,
     pub loaded: bool,
@@ -199,6 +201,7 @@ impl Controller {
         let settings = settings::load(&config_dir(&app));
         let installed = models::is_installed(&data_dir(&app));
         let tidy_installed = models::tidy_installed(&data_dir(&app));
+        let tidy_update = !tidy_installed && models::old_tidy_dir(&data_dir(&app)).is_some();
         Arc::new(Self {
             app,
             settings: Mutex::new(settings),
@@ -211,6 +214,7 @@ impl Controller {
             model: Mutex::new(ModelStatus {
                 installed,
                 tidy_installed,
+                tidy_update,
                 tidy_size: models::tidy_size(),
                 loaded: false,
                 downloading: false,
@@ -796,16 +800,29 @@ impl Controller {
     /// without it.
     pub(crate) fn tidy_model(&self) -> Option<Arc<Mutex<Tidy>>> {
         let mut guard = self.tidy.lock().unwrap();
-        if guard.is_none() && self.model.lock().unwrap().tidy_installed {
+        let dir = {
+            let m = self.model.lock().unwrap();
+            let data = data_dir(&self.app);
+            if m.tidy_installed {
+                Some(models::tidy_dir(&data))
+            } else if m.tidy_update {
+                models::old_tidy_dir(&data)
+            } else {
+                None
+            }
+        };
+        if let (true, Some(dir)) = (guard.is_none(), dir) {
             let clock = Instant::now();
-            match Tidy::load(&models::tidy_dir(&data_dir(&self.app))) {
+            match Tidy::load(&dir) {
                 Ok(t) => {
                     log::info!("tidy: load {}", ms(clock.elapsed()));
                     *guard = Some(Arc::new(Mutex::new(t)));
                 }
                 Err(e) => {
                     log::warn!("tidy model failed to load: {e:#}");
-                    self.model.lock().unwrap().tidy_installed = false;
+                    let mut m = self.model.lock().unwrap();
+                    m.tidy_installed = false;
+                    m.tidy_update = false;
                 }
             }
         }
@@ -1039,6 +1056,12 @@ impl Controller {
                 // The speech model may be in place even when the tidy model failed.
                 m.installed = models::is_installed(&data_dir(&this.app));
                 m.tidy_installed = models::tidy_installed(&data_dir(&this.app));
+                if m.tidy_installed {
+                    // The earlier model goes, and the new one loads on next use.
+                    m.tidy_update = false;
+                    *this.tidy.lock().unwrap() = None;
+                    models::remove_old_tidy(&data_dir(&this.app));
+                }
                 match result {
                     Ok(()) | Err(models::DownloadError::Cancelled) => {}
                     Err(e) => m.error = Some(e.to_string()),

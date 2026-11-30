@@ -95,6 +95,7 @@ export interface Snippet {
 export interface ModelStatus {
   installed: boolean;
   tidyInstalled: boolean;
+  tidyUpdate: boolean;
   tidySize: number;
   loaded: boolean;
   downloading: boolean;

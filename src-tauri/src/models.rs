@@ -24,10 +24,15 @@ pub const FILES: [(&str, u64); 4] = [
 ];
 
 /// Folder name for the installed tidy model.
-pub const TIDY_ID: &str = "yapp-tidy-v1";
+pub const TIDY_ID: &str = "yapp-tidy-v2";
+
+/// Earlier tidy models, used until the current one is downloaded and then
+/// deleted. Same files and sizes as [`TIDY_FILES`].
+const OLD_TIDY_IDS: [&str; 1] = ["yapp-tidy-v1"];
 
 /// Where the tidy model is downloaded from: Yapp's own Hugging Face repo.
-pub const TIDY_URL: &str = "https://huggingface.co/struan-assembly/yapp-tidy/resolve/main";
+/// The repo root holds v1 for Yapp 0.14.0 and 0.15.0.
+pub const TIDY_URL: &str = "https://huggingface.co/struan-assembly/yapp-tidy/resolve/main/v2";
 
 /// Each tidy model file and its exact size in bytes.
 pub const TIDY_FILES: [(&str, u64); 3] = [
@@ -50,10 +55,28 @@ pub fn tidy_dir(data_dir: &Path) -> PathBuf {
 }
 
 pub fn tidy_installed(data_dir: &Path) -> bool {
-    let dir = tidy_dir(data_dir);
+    has_tidy_files(&tidy_dir(data_dir))
+}
+
+fn has_tidy_files(dir: &Path) -> bool {
     TIDY_FILES.iter().all(|(name, size)| {
         std::fs::metadata(dir.join(name)).map(|m| m.len() == *size).unwrap_or(false)
     })
+}
+
+/// An earlier tidy model that is still installed, to use until the current
+/// one is downloaded.
+pub fn old_tidy_dir(data_dir: &Path) -> Option<PathBuf> {
+    OLD_TIDY_IDS.iter().map(|id| data_dir.join("models").join(id)).find(|d| has_tidy_files(d))
+}
+
+/// Deletes earlier tidy models once the current one is installed.
+pub fn remove_old_tidy(data_dir: &Path) {
+    if tidy_installed(data_dir) {
+        for id in OLD_TIDY_IDS {
+            let _ = std::fs::remove_dir_all(data_dir.join("models").join(id));
+        }
+    }
 }
 
 pub fn model_dir(data_dir: &Path) -> PathBuf {

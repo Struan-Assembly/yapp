@@ -19,7 +19,7 @@ WORD = re.compile(r"^([A-Za-z0-9][A-Za-z0-9'’-]*)([,.?!]?)$")
 FILLERS = ["um", "uh", "er", "hmm", "erm", "uh", "um"]
 PHRASE_FILLERS = [["you", "know"], ["I", "mean"], ["like"], ["sort", "of"], ["kind", "of"], ["basically"], ["so"], ["well"]]
 EDITS = [["no", "wait"], ["sorry"], ["I", "mean"], ["actually"], ["no"], ["or", "rather"], ["no", "no"], ["wait"], ["let", "me", "rephrase"],
-         ["cancel", "that"], ["never", "mind"], ["make", "that"], ["correction"], ["no", "sorry"], ["sorry", "I", "mean"], ["change", "that", "to"], ["not"]]
+         ["cancel", "that"], ["never", "mind"], ["make", "that"], ["correction"], ["no", "sorry"], ["sorry", "I", "mean"], ["change", "that", "to"]]
 CATEGORIES = [
     ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],

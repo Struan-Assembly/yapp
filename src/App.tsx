@@ -924,6 +924,7 @@ function TidyRow(props: { model: ModelStatus; checked: boolean; onChange: (v: bo
   }
   const speech = model.total - model.tidySize;
   const got = Math.max(0, model.downloaded - speech);
+  const update = model.tidyUpdate;
   return (
     <div className="row">
       <div className="text">
@@ -933,7 +934,9 @@ function TidyRow(props: { model: ModelStatus; checked: boolean; onChange: (v: bo
             ? `${formatMB(got)} of ${formatMB(model.tidySize)}`
             : model.error
               ? model.error
-              : `${TIDY_HINT} Needs a one-time ${formatMB(model.tidySize)} download.`}
+              : update
+                ? `A newer tidy model also handles \u201ccancel that\u201d and corrections said on their own. ${formatMB(model.tidySize)} download.`
+                : `${TIDY_HINT} Needs a one-time ${formatMB(model.tidySize)} download.`}
         </div>
       </div>
       {model.downloading ? (
@@ -942,7 +945,7 @@ function TidyRow(props: { model: ModelStatus; checked: boolean; onChange: (v: bo
         </button>
       ) : (
         <button className="btn" onClick={() => api.downloadModel()}>
-          {model.error ? "Try again" : "Download"}
+          {model.error ? "Try again" : update ? "Update" : "Download"}
         </button>
       )}
     </div>
