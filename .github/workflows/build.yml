@@ -65,7 +65,12 @@ jobs:
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
+      # checkout's default clean deletes the ignored target/ folder, which
+      # made every release compile all 462 crates again. The self-hosted
+      # runners keep target/ between runs, so only Yapp's own code rebuilds.
       - uses: actions/checkout@v4
+        with:
+          clean: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
