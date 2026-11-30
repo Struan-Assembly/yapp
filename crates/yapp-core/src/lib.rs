@@ -9,6 +9,7 @@ pub mod engine;
 pub mod file;
 pub mod lab;
 pub mod live;
+pub mod numbers;
 pub mod pipeline;
 pub mod score;
 pub mod snippet;

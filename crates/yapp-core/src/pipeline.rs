@@ -13,7 +13,7 @@ use anyhow::Result;
 use crate::cleanup::KeyAction;
 use crate::style::{self, Style};
 use crate::tidy::Tidy;
-use crate::{audio, cleanup, snippet, vocab, Engine, SAMPLE_RATE};
+use crate::{audio, cleanup, numbers, snippet, vocab, Engine, SAMPLE_RATE};
 
 /// Least speech, in milliseconds, that counts as a dictation.
 const MIN_SPEECH_MS: u32 = 200;
@@ -214,6 +214,15 @@ pub fn shape(transcript: &str, opts: &Options, t: &mut Timings, action: &mut Opt
     if text.trim().is_empty() {
         return None;
     }
+    // Spoken numbers become digits where unambiguous, except in the plain
+    // style for code and terminals, which keeps words as said. Words a
+    // vocabulary rule listens for stay words, so the rule still matches.
+    let text = if opts.style == Some(Style::Plain) {
+        text
+    } else {
+        let heard: Vec<String> = opts.rules.iter().map(|r| r.heard.clone()).collect();
+        numbers::convert(&text, &heard)
+    };
     // Style comes before vocabulary, so a name written with capitals is
     // never lowercased by the plain style.
     let text = match opts.style {
@@ -262,6 +271,25 @@ mod tests {
     fn plain_style_leaves_snippet_text_unchanged() {
         assert_eq!(run("Um, my address.", Some(Style::Plain)).as_deref(), Some("12 high st,\nLeeds"));
         assert_eq!(run("my address", Some(Style::Sentences)).as_deref(), Some("12 high st,\nLeeds"));
+    }
+
+    #[test]
+    fn numbers_become_digits_except_in_plain_style() {
+        let said = "Um, revenue in Q four was up eleven percent on twenty twenty.";
+        assert_eq!(run(said, Some(Style::Sentences)).as_deref(), Some("Revenue in Q4 was up 11% on 2020."));
+        assert_eq!(run(said, Some(Style::Casual)).as_deref(), Some("Revenue in Q4 was up 11% on 2020"));
+        assert_eq!(run(said, Some(Style::Plain)).as_deref(), Some("revenue in Q four was up eleven percent on twenty twenty"));
+    }
+
+    #[test]
+    fn a_vocabulary_rule_with_number_words_still_matches() {
+        let rules = [
+            vocab::Rule { heard: "twenty one pilots".into(), written: "Twenty One Pilots".into() },
+            vocab::Rule { heard: "q four okrs".into(), written: "Q4 OKRs".into() },
+        ];
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &[], style: Some(Style::Sentences), tidy: None };
+        let text = shape("i saw twenty one pilots, then wrote the q four okrs for twenty one teams", &opts, &mut Timings::default(), &mut None);
+        assert_eq!(text.as_deref(), Some("I saw Twenty One Pilots, then wrote the Q4 OKRs for 21 teams."));
     }
 
     #[test]
