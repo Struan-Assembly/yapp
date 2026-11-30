@@ -89,7 +89,7 @@ pub fn phrases(text: &str) -> Vec<String> {
 
     let mut out: Vec<String> = Vec::new();
     let mut run: Vec<&str> = Vec::new();
-    let mut flush = |run: &mut Vec<&str>, out: &mut Vec<String>| {
+    let flush = |run: &mut Vec<&str>, out: &mut Vec<String>| {
         if !run.is_empty() && worth_it(run) {
             let phrase = run.join(" ");
             if !out.contains(&phrase) {
