@@ -1,20 +1,16 @@
 # Tidy model training
 
-How the tidy model (`crates/yapp-core/src/tidy.rs`, published at
-https://huggingface.co/struan-assembly/yapp-tidy) is built. Trained on an
-NVIDIA DGX Spark; any CUDA machine works.
+Builds the model at https://huggingface.co/struan-assembly/yapp-tidy. Needs a CUDA machine (trained on an NVIDIA DGX Spark).
 
-1. `gen.py data/train.jsonl 250000 2`: clean turns from SODA with disfluencies
-   added by rule, labelled per word.
-2. `llmgen.py data/llm.jsonl <calls> 3 qwen3.8:27b`: natural examples from a
-   local Ollama model, kept only when reachable by deletion and punctuation
-   fixes. Hold some out as a test set.
-3. `train.py data/mix.jsonl runs/vN answerdotai/ModernBERT-base 2`: fine-tune
-   (fp32; DeBERTa-v3 diverged to NaN on this stack).
-4. `export.py runs/vN/model out/vN`: ONNX with 8-bit block weights and int8
-   compute. Plain dynamic int8 lost 20 of 100 test lines; this loses 1.
-5. Score with `cargo run --release -p yapp-core --example tidy -- out/vN training/tidy/handset.jsonl`.
+1. `gen.py data/train.jsonl 250000 <seed>` makes rule-based examples from SODA.
+2. `llmgen.py data/llm.jsonl <calls> 3 qwen3.8:27b` makes examples with a local Ollama model. Hold some out for testing.
+3. `train.py data/mix.jsonl runs/vN answerdotai/ModernBERT-base 2` fine-tunes in fp32. DeBERTa-v3 diverged on this setup.
+4. `export.py runs/vN/model out/vN` writes the ONNX model with 8-bit block weights. Plain dynamic int8 loses too much accuracy.
+5. `cargo run --release -p yapp-core --example tidy -- out/vN training/tidy/handset.jsonl` scores it.
 
-`handset.jsonl` is written by hand and never trained on. `llm-handset.jsonl`
-is held-out LLM output. v1 (published): 93/100 and 46/60, about 25 ms per
-dictation on a 2.1 GHz Intel Xeon with 4 threads (not measured on a laptop).
+To publish, upload `tagger.onnx`, `tokenizer.json`, `config.json` and a new `manifest.json` (file sizes and SHA-256) to the repo root. Yapp picks up the change on its next start. No Yapp release is needed.
+
+Test sets:
+- `handset.jsonl`: written by hand, never trained on.
+- `llm-handset.jsonl`: held-out LLM examples.
+- `laptop.jsonl`: cases from a real laptop test.
