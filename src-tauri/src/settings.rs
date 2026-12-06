@@ -34,6 +34,9 @@ pub struct Settings {
     pub output: Output,
     pub start_at_login: bool,
     pub show_overlay: bool,
+    /// Show the words heard so far in the indicator while recording. Only
+    /// takes effect with the indicator on.
+    pub live_preview: bool,
     /// Keep the microphone open so recording starts with no delay.
     pub instant_start: bool,
     /// Play a short tone when the microphone is live.
@@ -123,6 +126,7 @@ impl Default for Settings {
             output: Output::Paste,
             start_at_login: false,
             show_overlay: true,
+            live_preview: true,
             instant_start: false,
             start_sound: false,
             vocabulary: Vec::new(),
@@ -267,6 +271,15 @@ mod tests {
         assert!(s.vocabulary.is_empty() && s.snippets.is_empty());
         assert!(s.remove_fillers && s.spoken_commands);
         assert!(s.match_app_style && !s.save_recordings);
+    }
+
+    #[test]
+    fn live_preview_is_on_unless_saved_off() {
+        assert!(parse(r#"{"showOverlay":true}"#).0.live_preview);
+        let (s, problems) = parse(r#"{"livePreview":"yes","showOverlay":false}"#);
+        assert!(s.live_preview && !s.show_overlay);
+        assert_eq!(problems, [Problem::Defaulted("livePreview".into())]);
+        assert!(!parse(r#"{"livePreview":false}"#).0.live_preview);
     }
 
     #[test]

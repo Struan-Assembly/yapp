@@ -471,6 +471,15 @@ export function App() {
                       onChange={(showOverlay) => save({ showOverlay })}
                     />
                     <ToggleRow
+                      id="live-preview"
+                      title="Show live preview while speaking"
+                      hint="Shows the words Yapp hears inside the indicator before pasting. Turn off for screen sharing or minimum CPU use."
+                      checked={settings.livePreview}
+                      disabled={!settings.showOverlay}
+                      nested
+                      onChange={(livePreview) => save({ livePreview })}
+                    />
+                    <ToggleRow
                       id="instant"
                       title="Instant start"
                       hint="Keeps the microphone open so your first word is never cut off. Your system shows the microphone as in use."
@@ -905,14 +914,19 @@ function ToggleRow(props: {
   title: string;
   hint?: string;
   checked: boolean;
+  /** Greyed out and not clickable; the saved value is kept. */
+  disabled?: boolean;
+  /** Sits under the row above it, which it depends on. */
+  nested?: boolean;
   onChange: (v: boolean) => void;
 }) {
   return (
-    <div className="row">
+    <div className={`row${props.nested ? " nested" : ""}${props.disabled ? " disabled" : ""}`}>
       <div className="text">
-        <div className="title" id={`${props.id}-label`}>
+        {/* A label, so clicking the title flips the switch like a native checkbox. */}
+        <label className="title" id={`${props.id}-label`} htmlFor={props.id}>
           {props.title}
-        </div>
+        </label>
         {props.hint && <div className="hint">{props.hint}</div>}
       </div>
       <button
@@ -921,6 +935,7 @@ function ToggleRow(props: {
         role="switch"
         aria-checked={props.checked}
         aria-labelledby={`${props.id}-label`}
+        disabled={props.disabled}
         onClick={() => props.onChange(!props.checked)}
       />
     </div>

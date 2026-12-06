@@ -79,6 +79,32 @@ fn key_after(output: Output, snippet: bool, asked: Option<KeyAction>, has_text: 
 /// How often a recording is checked for a finished stretch of speech.
 const CHUNK_POLL: Duration = Duration::from_secs(1);
 
+/// Whether a recording shows its words as they are heard. With either switch
+/// off nothing is decoded for the preview and nothing dictated is shown.
+fn previewing(show_overlay: bool, live_preview: bool) -> bool {
+    show_overlay && live_preview
+}
+
+/// The wait after a preview decode that took `took` before the next one: at
+/// least a second, and twice the decode, so a slow computer spends at most a
+/// third of its time on previews and release rarely waits for the engine.
+fn preview_gap(took: Duration) -> Duration {
+    (took * 2).max(Duration::from_secs(1))
+}
+
+/// Whether entering `phase` clears the preview. Transcribing keeps it, so the
+/// card does not shrink just before the text is pasted.
+fn clears_preview(phase: Phase) -> bool {
+    matches!(phase, Phase::Starting | Phase::Idle)
+}
+
+/// The words heard so far, for the overlay only. Never logged or saved.
+#[derive(Clone, Default, Serialize)]
+pub struct PreviewPayload {
+    pub settled: String,
+    pub tail: String,
+}
+
 /// The thread transcribing a recording's finished speech while it records.
 struct Background {
     /// Dropping it stops the thread at once, even mid-wait.
@@ -508,21 +534,23 @@ impl Controller {
         let thread = std::thread::spawn(move || {
             use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
             let first = Instant::now() + Duration::from_secs_f32(yapp_core::file::MAX_CHUNK_SECS);
+            let mut next_preview = Instant::now();
             let mut recorded: Vec<f32> = Vec::new();
             let mut live: Option<Live> = None;
             // The clipboard is read here, after the microphone opened, so it
             // never delays the start. Release waits for this thread.
             this.copied.lock().unwrap().refresh();
             // The Vocabulary words and copied names steer the decoder, as at release.
-            let phrases = {
+            let (phrases, rules, preview) = {
                 let s = this.settings.lock().unwrap();
-                this.steering(&s.vocabulary.iter().map(Into::into).collect::<Vec<yapp_core::vocab::Rule>>())
+                let rules = s.vocabulary.iter().map(Into::into).collect::<Vec<yapp_core::vocab::Rule>>();
+                (this.steering(&rules), rules, previewing(s.show_overlay, s.live_preview))
             };
             loop {
                 if stopped.recv_timeout(CHUNK_POLL) != Err(RecvTimeoutError::Timeout) {
                     return live;
                 }
-                if Instant::now() < first {
+                if !preview && Instant::now() < first {
                     continue;
                 }
                 let Some((more, rate)) = this.recorder.captured(recorded.len()) else { continue };
@@ -541,6 +569,22 @@ impl Controller {
                             break;
                         }
                     }
+                }
+                if !preview || Instant::now() < next_preview || stopped.try_recv() != Err(TryRecvError::Empty) {
+                    continue;
+                }
+                let clock = Instant::now();
+                let shown = l.preview(&recorded, live::on_engine(phrases.clone(), || this.loaded_engine()));
+                next_preview = Instant::now() + preview_gap(clock.elapsed());
+                match shown {
+                    // A preview decoded as release came is dropped with the thread.
+                    Ok(Some(p)) if stopped.try_recv() == Err(TryRecvError::Empty) => {
+                        let p = live::shape_preview(&p, &rules);
+                        this.emit_preview(PreviewPayload { settled: p.settled, tail: p.tail });
+                    }
+                    Ok(_) => {}
+                    // Engine errors hold no dictated text; release decodes everything again.
+                    Err(e) => log::warn!("dictation preview failed: {e:#}"),
                 }
             }
         });
@@ -961,6 +1005,41 @@ impl Controller {
             t.set_phase(phase);
         }
         self.emit_state(None);
+        if clears_preview(phase) {
+            self.emit_preview(PreviewPayload::default());
+        }
+    }
+
+    /// Sends the words heard so far to the overlay alone.
+    fn emit_preview(&self, preview: PreviewPayload) {
+        let _ = self.app.emit_to("overlay", "yapp://preview", preview);
+    }
+
+    /// Shows the overlay as if a long dictation were being heard, with a
+    /// settled part and a tail, for pictures without a microphone. Only the
+    /// overlay is told; the controller stays idle. Repeats so a page that
+    /// loads late still gets it.
+    #[cfg(debug_assertions)]
+    pub fn seed_preview_overlay(self: &Arc<Self>) {
+        let this = self.clone();
+        std::thread::spawn(move || loop {
+            let state = StatePayload {
+                phase: Phase::Recording,
+                error: None,
+                notice: None,
+                show_overlay: true,
+                problem: None,
+            };
+            let _ = this.app.emit_to("overlay", "yapp://state", state);
+            let _ = this.app.emit_to("overlay", "yapp://level", 0.35f32);
+            this.emit_preview(PreviewPayload {
+                settled: "Can we move the design review to Thursday afternoon? I still need to finish the onboarding mockups, \
+                    write up the notes from the last research session and get feedback from the team before we present."
+                    .into(),
+                tail: "Let's also invite Priya so she can".into(),
+            });
+            std::thread::sleep(Duration::from_millis(700));
+        });
     }
 
     pub fn emit_state(&self, error: Option<String>) {
@@ -1181,6 +1260,25 @@ pub fn config_dir(app: &AppHandle) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_decoding_needs_both_switches_on() {
+        assert!(previewing(true, true));
+        assert!(!previewing(false, true));
+        assert!(!previewing(true, false));
+    }
+
+    #[test]
+    fn previews_wait_twice_the_last_decode_and_at_least_a_second() {
+        assert_eq!(preview_gap(Duration::from_millis(100)), Duration::from_secs(1));
+        assert_eq!(preview_gap(Duration::from_millis(900)), Duration::from_millis(1800));
+    }
+
+    #[test]
+    fn preview_clears_on_start_and_idle_but_stays_while_transcribing() {
+        assert!(clears_preview(Phase::Starting) && clears_preview(Phase::Idle));
+        assert!(!clears_preview(Phase::Recording) && !clears_preview(Phase::Transcribing));
+    }
 
     #[test]
     fn a_recording_at_the_limit_stops_and_is_copied_not_pasted() {

@@ -1,0 +1,26 @@
+# Settings with the nested live preview switch, on and then disabled with the
+# indicator off. Start the debug build with --preview-overlay (and --theme=light
+# or dark) so the overlay shows the expanded card with sample words. Tab moves
+# focus into the page and Page Down brings the General switches into view.
+waitfor Get started
+click Settings
+waitfor Dictation
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key pagedown
+wait 1500
+shot mac-settings-live-preview-on
+click Show recording indicator
+wait 600
+shot mac-settings-live-preview-disabled

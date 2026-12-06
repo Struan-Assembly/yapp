@@ -16,6 +16,7 @@ export interface Settings {
   output: Output;
   startAtLogin: boolean;
   showOverlay: boolean;
+  livePreview: boolean;
   instantStart: boolean;
   startSound: boolean;
   vocabulary: VocabRule[];
@@ -192,6 +193,16 @@ export function onModel(cb: (m: ModelStatus) => void): Promise<UnlistenFn> {
 
 export function onHistory(cb: (entries: HistoryEntry[]) => void): Promise<UnlistenFn> {
   return listen<HistoryEntry[]>("yapp://history", (e) => cb(e.payload));
+}
+
+/** The words heard so far in a dictation; only the overlay receives it. */
+export interface PreviewPayload {
+  settled: string;
+  tail: string;
+}
+
+export function onPreview(cb: (p: PreviewPayload) => void): Promise<UnlistenFn> {
+  return listen<PreviewPayload>("yapp://preview", (e) => cb(e.payload));
 }
 
 export function onLevel(cb: (level: number) => void): Promise<UnlistenFn> {

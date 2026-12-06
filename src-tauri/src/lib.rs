@@ -307,14 +307,24 @@ pub fn show_settings(app: &AppHandle) {
     }
 }
 
-/// Puts the overlay at the bottom center of the primary screen.
+/// Space under the pill inside the overlay window, kept in step with
+/// `.pill-wrap` padding in styles.css.
+const OVERLAY_BOTTOM_PAD: f64 = 24.0;
+
+/// How far the pill's bottom sits above the bottom of the work area.
+const PILL_GAP: f64 = 24.0;
+
+/// Puts the overlay at the bottom center of the primary screen. The window is
+/// tall enough for the preview card, which grows upward inside it, so the
+/// window never moves or resizes during a dictation.
 fn place_overlay(app: &AppHandle) {
     let Some(overlay) = app.get_webview_window("overlay") else { return };
     let monitor = overlay.primary_monitor().ok().flatten();
     if let (Some(m), Ok(size)) = (monitor, overlay.outer_size()) {
         let area = m.work_area();
         let x = area.position.x + (area.size.width as i32 - size.width as i32) / 2;
-        let y = area.position.y + area.size.height as i32 - size.height as i32 - (24.0 * m.scale_factor()) as i32;
+        let below = ((PILL_GAP - OVERLAY_BOTTOM_PAD) * m.scale_factor()) as i32;
+        let y = area.position.y + area.size.height as i32 - size.height as i32 - below;
         let _ = overlay.set_position(PhysicalPosition::new(x, y));
     }
     let _ = overlay.set_ignore_cursor_events(true);
@@ -366,6 +376,22 @@ pub fn run() {
             }
             // Debug builds can start with sample apps on the Styles page, for
             // pictures without dictating into them.
+            // Debug builds can show the overlay mid-dictation with sample
+            // words, for pictures without a microphone.
+            #[cfg(debug_assertions)]
+            if std::env::args().any(|a| a == "--preview-overlay") {
+                ctl.seed_preview_overlay();
+            }
+            // Debug builds can be forced into the light or dark look, for
+            // pictures of both without changing the system setting.
+            #[cfg(debug_assertions)]
+            if let Some(theme) = std::env::args().find_map(|a| a.strip_prefix("--theme=").map(str::to_string)) {
+                handle.set_theme(match theme.as_str() {
+                    "dark" => Some(tauri::Theme::Dark),
+                    "light" => Some(tauri::Theme::Light),
+                    _ => None,
+                });
+            }
             #[cfg(debug_assertions)]
             if std::env::args().any(|a| a == "--seed-apps") {
                 ctl.seed_apps();

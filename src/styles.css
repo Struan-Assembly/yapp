@@ -655,6 +655,24 @@ select {
   border-top: 1px solid var(--line);
 }
 
+/* A setting that depends on the row above: indented under it, with the
+   separator starting at the indent so the two read as one group. */
+.row.nested {
+  padding-left: 38px;
+}
+
+.row.nested::before {
+  left: 38px;
+}
+
+label.title {
+  display: block;
+}
+
+.row.disabled .text {
+  opacity: 0.5;
+}
+
 .text {
   flex: 1;
   min-width: 0;
@@ -1651,10 +1669,15 @@ body.overlay {
 }
 
 .pill-wrap {
+  /* The window is taller than the pill so the preview card can grow upward
+     inside it; the pill sits on the bottom edge. The bottom padding is
+     OVERLAY_BOTTOM_PAD in lib.rs. */
+  box-sizing: border-box;
   height: 100vh;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
+  padding: 0 24px 24px;
 }
 
 .pill {
@@ -1664,12 +1687,11 @@ body.overlay {
   --pill-shadow: 0 6px 18px rgba(10, 43, 50, 0.18), 0 1px 3px rgba(10, 43, 50, 0.12);
   --pill-error-bg: color-mix(in srgb, #fde8e4 95%, transparent);
   --pill-error-ink: var(--coral-ink);
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  height: 40px;
-  white-space: nowrap;
-  padding: 0 16px 0 12px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
   border-radius: 20px;
   background: var(--pill-bg);
   color: var(--ink);
@@ -1680,7 +1702,78 @@ body.overlay {
   box-shadow: var(--pill-shadow), inset 0 0 0 1px var(--pill-edge);
   opacity: 0;
   transform: translateY(8px) scale(0.96);
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease,
+    width 0.22s ease,
+    border-radius 0.22s ease;
+}
+
+/* The status row: the whole pill when there are no words, the bottom row of
+   the card when there are, so it never moves. */
+.pill .status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  flex: none;
+  white-space: nowrap;
+  padding: 0 16px 0 12px;
+}
+
+/* Live preview: the words heard so far grow the pill upward into a card. */
+.pill.expanded {
+  width: 500px;
+  border-radius: 16px;
+}
+
+.pill.expanded .hint {
+  margin-left: auto;
+}
+
+.pill .preview {
+  display: none;
+  padding: 10px 16px 0;
+}
+
+.pill.expanded .preview {
+  display: block;
+}
+
+.preview-text {
+  max-height: calc(3 * 1.45em);
+  overflow: hidden;
+  line-height: 1.45;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  animation: preview-in 0.22s ease;
+}
+
+/* More than three lines: the oldest fade out under the top edge. */
+.preview-text.faded {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.2em);
+  mask-image: linear-gradient(to bottom, transparent, #000 1.2em);
+}
+
+.preview-text .settled {
+  color: var(--ink);
+}
+
+/* Words the model may still change. */
+.preview-text .tail {
+  color: var(--muted);
+}
+
+@keyframes preview-in {
+  from {
+    max-height: 0;
+    opacity: 0;
+  }
+  to {
+    max-height: calc(3 * 1.45em);
+    opacity: 1;
+  }
 }
 
 @media (prefers-color-scheme: dark) {

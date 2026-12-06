@@ -1,0 +1,5 @@
+# The overlay card in the light look: start with --preview-overlay --theme=light.
+waitfor Settings
+click Close
+wait 1500
+shot win-overlay-light

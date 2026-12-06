@@ -1,0 +1,32 @@
+# Settings with the nested live preview switch, on and then disabled with the
+# indicator off. Start the debug build with --preview-overlay (and --theme=light
+# or dark) so the overlay shows the expanded card with sample words. Tab moves
+# focus to the live preview switch and Page Down brings it into view; Shift+Tab
+# and Space turn the indicator off. Closing Settings leaves the overlay as the
+# only window, so the last shot is the card.
+waitfor Settings
+click Settings
+waitfor Dictation
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key pagedown
+wait 1500
+shot win-settings-live-preview-on
+key Shift+Tab
+key Space
+wait 600
+shot win-settings-live-preview-disabled
+click Close
+wait 1500
+shot win-overlay-dark
