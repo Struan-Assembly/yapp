@@ -143,6 +143,8 @@ export interface Permissions {
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
+  /** The overlay answers a state, and gets the current one. */
+  overlaySeen: () => invoke<StatePayload>("overlay_seen"),
   listMicrophones: () => invoke<string[]>("list_microphones"),
   modelStatus: () => invoke<ModelStatus>("model_status"),
   downloadModel: () => invoke<void>("download_model"),

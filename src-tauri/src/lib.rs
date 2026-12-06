@@ -7,6 +7,7 @@ mod hotkey;
 mod lab;
 mod logging;
 mod models;
+mod overlay;
 mod tidy_model;
 mod paste;
 mod permissions;
@@ -20,7 +21,7 @@ mod tray;
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, PhysicalPosition, RunEvent, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 
 use controller::{Controller, ModelStatus};
@@ -44,6 +45,13 @@ fn save_settings(app: AppHandle, ctl: Ctl, settings: Settings) -> Result<(), Str
         r.map_err(|e| format!("Couldn't change start at login: {e}"))?;
     }
     ctl.update_settings(settings).map_err(|e| format!("{e:#}"))
+}
+
+/// The overlay page answers each state it is sent, and asks for the current
+/// one when it loads.
+#[tauri::command]
+fn overlay_seen(ctl: Ctl) -> controller::StatePayload {
+    ctl.overlay_seen()
 }
 
 #[tauri::command]
@@ -307,29 +315,6 @@ pub fn show_settings(app: &AppHandle) {
     }
 }
 
-/// Space under the pill inside the overlay window, kept in step with
-/// `.pill-wrap` padding in styles.css.
-const OVERLAY_BOTTOM_PAD: f64 = 24.0;
-
-/// How far the pill's bottom sits above the bottom of the work area.
-const PILL_GAP: f64 = 24.0;
-
-/// Puts the overlay at the bottom center of the primary screen. The window is
-/// tall enough for the preview card, which grows upward inside it, so the
-/// window never moves or resizes during a dictation.
-fn place_overlay(app: &AppHandle) {
-    let Some(overlay) = app.get_webview_window("overlay") else { return };
-    let monitor = overlay.primary_monitor().ok().flatten();
-    if let (Some(m), Ok(size)) = (monitor, overlay.outer_size()) {
-        let area = m.work_area();
-        let x = area.position.x + (area.size.width as i32 - size.width as i32) / 2;
-        let below = ((PILL_GAP - OVERLAY_BOTTOM_PAD) * m.scale_factor()) as i32;
-        let y = area.position.y + area.size.height as i32 - size.height as i32 - below;
-        let _ = overlay.set_position(PhysicalPosition::new(x, y));
-    }
-    let _ = overlay.set_ignore_cursor_events(true);
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -426,7 +411,7 @@ pub fn run() {
             hk.set_shortcut(ctl.settings().shortcut);
             let _ = ctl.hotkey.set(hk);
 
-            place_overlay(&handle);
+            overlay::place(&handle);
             ctl.ensure_engine_async();
             ctl.check_tidy_update();
 
@@ -457,6 +442,7 @@ pub fn run() {
             get_settings,
             save_settings,
             list_microphones,
+            overlay_seen,
             model_status,
             download_model,
             cancel_download,

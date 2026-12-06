@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { onLevel, onPreview, onState, type Phase, type PreviewPayload } from "./api";
+import { api, onLevel, onPreview, onState, type Phase, type PreviewPayload, type StatePayload } from "./api";
 import "./styles.css";
 
 const BAR_WEIGHTS = [0.55, 0.85, 1, 0.75, 0.5];
@@ -20,7 +20,7 @@ function Overlay() {
   const text = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const unState = onState((s) => {
+    const apply = (s: StatePayload) => {
       setPhase(s.phase);
       setEnabled(s.showOverlay);
       if (s.phase === "idle" || s.phase === "starting") setPreview(NO_PREVIEW);
@@ -35,7 +35,16 @@ function Overlay() {
       } else if (s.phase !== "idle") {
         setMessage(null);
       }
+    };
+    // Each state is answered, so Yapp can tell this page still runs and
+    // reload it when it does not.
+    const unState = onState((s) => {
+      apply(s);
+      api.overlaySeen().catch(() => {});
     });
+    // A page that loads mid-dictation (after a reload) starts from the
+    // current state instead of waiting for the next change.
+    unState.then(() => api.overlaySeen().then(apply).catch(() => {}));
     const unLevel = onLevel((l) => setLevel((prev) => prev * 0.4 + l * 0.6));
     const unPreview = onPreview(setPreview);
     return () => {

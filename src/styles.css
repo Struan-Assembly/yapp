@@ -1671,7 +1671,7 @@ body.overlay {
 .pill-wrap {
   /* The window is taller than the pill so the preview card can grow upward
      inside it; the pill sits on the bottom edge. The bottom padding is
-     OVERLAY_BOTTOM_PAD in lib.rs. */
+     OVERLAY_BOTTOM_PAD in overlay.rs. */
   box-sizing: border-box;
   height: 100vh;
   display: flex;

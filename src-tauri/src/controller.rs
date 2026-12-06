@@ -21,7 +21,7 @@ use crate::recorder::{MicHealth, Recorder, Recording};
 use crate::settings::{self, Mode, Output, Settings, VocabRule};
 use crate::system_events::{self, SystemEvent};
 use crate::tray::Tray;
-use crate::{apps, lab, models, paste, permissions, sound, tidy_model};
+use crate::{apps, lab, models, overlay, paste, permissions, sound, tidy_model};
 
 /// Presses shorter than this in hold mode are treated as accidental.
 const MIN_HOLD: Duration = Duration::from_millis(250);
@@ -227,6 +227,8 @@ pub struct Controller {
     pub hotkey: OnceLock<Hotkey>,
     pub tray: OnceLock<Tray>,
     events: OnceLock<Sender<Event>>,
+    /// Whether the overlay page still answers.
+    overlay: Mutex<overlay::Watch>,
 }
 
 impl Controller {
@@ -269,6 +271,7 @@ impl Controller {
             hotkey: OnceLock::new(),
             tray: OnceLock::new(),
             events: OnceLock::new(),
+            overlay: Mutex::new(overlay::Watch::default()),
         })
     }
 
@@ -1008,6 +1011,31 @@ impl Controller {
         if clears_preview(phase) {
             self.emit_preview(PreviewPayload::default());
         }
+        if phase == Phase::Starting && self.settings.lock().unwrap().show_overlay {
+            self.check_overlay();
+        }
+    }
+
+    /// Puts the overlay window back on screen and on top, and reloads its
+    /// page if it does not answer the state just sent.
+    fn check_overlay(&self) {
+        overlay::place_soon(&self.app);
+        self.overlay.lock().unwrap().ask(Instant::now());
+        let app = self.app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(overlay::ANSWER_WAIT);
+            let Some(ctl) = app.try_state::<Arc<Controller>>() else { return };
+            if ctl.overlay.lock().unwrap().take_silent(Instant::now(), overlay::ANSWER_WAIT) {
+                log::warn!("overlay: page did not answer a recording start; reloading it");
+                overlay::reload(&app);
+            }
+        });
+    }
+
+    /// The overlay page answered; returns what it should show now.
+    pub fn overlay_seen(&self) -> StatePayload {
+        self.overlay.lock().unwrap().answered();
+        self.state_payload(None, None, None)
     }
 
     /// Sends the words heard so far to the overlay alone.
@@ -1063,14 +1091,17 @@ impl Controller {
     }
 
     fn send_state(&self, error: Option<String>, notice: Option<String>, reason: Option<String>) {
-        let payload = StatePayload {
+        let _ = self.app.emit("yapp://state", self.state_payload(error, notice, reason));
+    }
+
+    fn state_payload(&self, error: Option<String>, notice: Option<String>, reason: Option<String>) -> StatePayload {
+        StatePayload {
             phase: self.phase(),
             error,
             notice,
             show_overlay: self.settings.lock().unwrap().show_overlay,
             problem: reason,
-        };
-        let _ = self.app.emit("yapp://state", payload);
+        }
     }
 
     /// Recent dictations, newest first.
