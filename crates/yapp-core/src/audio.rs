@@ -121,7 +121,13 @@ pub fn rms(samples: &[f32]) -> f32 {
 }
 
 /// Quietest frame level (RMS) that can count as speech, about -54 dBFS.
-const MIN_SPEECH_RMS: f32 = 0.002;
+pub const MIN_SPEECH_RMS: f32 = 0.002;
+
+/// Whether any 20 ms frame is loud enough to count as speech.
+pub fn has_sound(samples: &[f32], rate: u32) -> bool {
+    let frame = ((rate as usize * 20) / 1000).max(1);
+    samples.chunks(frame).any(|f| rms(f) > MIN_SPEECH_RMS)
+}
 
 /// Level of the loudest 20 ms frame, in dBFS, for logs.
 pub fn loudest_db(samples: &[f32], rate: u32) -> f32 {

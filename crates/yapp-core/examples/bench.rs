@@ -16,6 +16,11 @@
 //! less time to transcribe than it lasts; the background time is printed. Run
 //! each mode in its own process, so neither inherits the other's memory.
 //!
+//! `bench <model dir> <file.wav> 1 preview` feeds the WAV in half a second at
+//! a time and calls [`Live::preview`] after each step, as the overlay would:
+//! it prints each preview that changed with the time its decode took, then
+//! checks that the text at release matches a live run with no previews.
+//!
 //! `--word W` (repeated) or `--words FILE` (one per line) adds Vocabulary
 //! words that steer the decoder, to time the decode with them.
 
@@ -41,7 +46,7 @@ fn main() -> anyhow::Result<()> {
         words.iter().map(|w| yapp_core::vocab::Rule { heard: w.to_lowercase(), written: w.clone() }).collect();
     println!("words {}", yapp_core::vocab::phrases(&rules).len());
     if args.len() < 3 {
-        anyhow::bail!("usage: bench <model dir> <file.wav> [runs] [whole|live]");
+        anyhow::bail!("usage: bench <model dir> <file.wav> [runs] [whole|live|preview]");
     }
     let runs: usize = args.get(3).map(|r| r.parse()).transpose()?.unwrap_or(5);
     let mode = args.get(4).map(String::as_str);
@@ -69,6 +74,53 @@ fn main() -> anyhow::Result<()> {
         let text = pipeline::run(audio, rate, &opts, || Ok(engine.lock().unwrap()), &mut t)?;
         Ok((t, text))
     };
+
+    if mode == Some("preview") {
+        let phrases = yapp_core::vocab::phrases(&rules);
+        let on_engine = || live::on_engine(phrases.clone(), || Ok(engine.lock().unwrap()));
+        let release = |l: Live| -> anyhow::Result<Option<String>> {
+            let (mut t, mut trace) = (Timings::default(), Trace::default());
+            l.finish(&samples, &opts, on_engine(), &mut t, &mut trace)
+        };
+        let half = rate as usize / 2;
+        let ends = || (0..=samples.len()).step_by(half).chain([samples.len()]);
+
+        let mut plain = Live::new(rate);
+        for end in ends() {
+            while plain.step(&samples[..end], on_engine())? {}
+        }
+        let plain = release(plain)?;
+
+        let mut l = Live::new(rate);
+        let mut times = Vec::new();
+        for end in ends() {
+            while l.step(&samples[..end], on_engine())? {}
+            let clock = Instant::now();
+            let mut called = false;
+            let mut f = on_engine();
+            let p = l.preview(&samples[..end], |s, t| {
+                called = true;
+                f(s, t)
+            })?;
+            let took = clock.elapsed();
+            if called {
+                times.push(took);
+            }
+            if let Some(p) = p {
+                let p = live::shape_preview(&p, &rules);
+                println!("{:6.2}s decode {:>7} settled: {:?} tail: {:?}", end as f32 / rate as f32, ms(took), p.settled, p.tail);
+            }
+        }
+        let with = release(l)?;
+        times.sort();
+        if let (Some(first), Some(last)) = (times.first(), times.last()) {
+            println!("previews decoded {}, fastest {}, median {}, slowest {}", times.len(), ms(*first), ms(times[times.len() / 2]), ms(*last));
+        }
+        println!("final with previews: {}", with.as_deref().unwrap_or_default());
+        println!("final without:       {}", plain.as_deref().unwrap_or_default());
+        println!("finish identical: {}", with == plain);
+        return Ok(());
+    }
 
     if let Some(mode) = mode {
         for i in 0..runs.max(1) {
