@@ -522,6 +522,9 @@ impl Controller {
         if beep {
             sound::play_start();
         }
+        // The tone waits for the microphone; a cold one can take a second.
+        let live = self.started.lock().unwrap().map(|t| t.elapsed()).unwrap_or_default();
+        log::info!("start: microphone live {} after the press", ms(live));
         self.spawn_level_meter();
         // Warm the engine while the user talks.
         self.ensure_engine_async();
@@ -1007,12 +1010,14 @@ impl Controller {
         if let Some(t) = self.tray.get() {
             t.set_phase(phase);
         }
+        // Asked before the state goes out, so a fast answer is never taken
+        // for silence (and its wait is timed from here).
+        if phase == Phase::Starting && self.settings.lock().unwrap().show_overlay {
+            self.check_overlay();
+        }
         self.emit_state(None);
         if clears_preview(phase) {
             self.emit_preview(PreviewPayload::default());
-        }
-        if phase == Phase::Starting && self.settings.lock().unwrap().show_overlay {
-            self.check_overlay();
         }
     }
 
@@ -1034,7 +1039,9 @@ impl Controller {
 
     /// The overlay page answered; returns what it should show now.
     pub fn overlay_seen(&self) -> StatePayload {
-        self.overlay.lock().unwrap().answered();
+        if let Some(waited) = self.overlay.lock().unwrap().answered(Instant::now()) {
+            log::info!("start: overlay showed it {} after the press", ms(waited));
+        }
         self.state_payload(None, None, None)
     }
 
@@ -1044,15 +1051,16 @@ impl Controller {
     }
 
     /// Shows the overlay as if a long dictation were being heard, with a
-    /// settled part and a tail, for pictures without a microphone. Only the
-    /// overlay is told; the controller stays idle. Repeats so a page that
-    /// loads late still gets it.
+    /// settled part and a tail, or as if the microphone were still waking
+    /// (`Phase::Starting`, no words), for pictures without a microphone.
+    /// Only the overlay is told; the controller stays idle. Repeats so a
+    /// page that loads late still gets it.
     #[cfg(debug_assertions)]
-    pub fn seed_preview_overlay(self: &Arc<Self>) {
+    pub fn seed_preview_overlay(self: &Arc<Self>, phase: Phase) {
         let this = self.clone();
         std::thread::spawn(move || loop {
             let state = StatePayload {
-                phase: Phase::Recording,
+                phase,
                 error: None,
                 notice: None,
                 show_overlay: true,
@@ -1060,12 +1068,14 @@ impl Controller {
             };
             let _ = this.app.emit_to("overlay", "yapp://state", state);
             let _ = this.app.emit_to("overlay", "yapp://level", 0.35f32);
-            this.emit_preview(PreviewPayload {
+            if phase == Phase::Recording {
+                this.emit_preview(PreviewPayload {
                 settled: "Can we move the design review to Thursday afternoon? I still need to finish the onboarding mockups, \
                     write up the notes from the last research session and get feedback from the team before we present."
                     .into(),
                 tail: "Let's also invite Priya so she can".into(),
-            });
+                });
+            }
             std::thread::sleep(Duration::from_millis(700));
         });
     }

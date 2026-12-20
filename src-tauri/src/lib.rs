@@ -362,10 +362,15 @@ pub fn run() {
             // Debug builds can start with sample apps on the Styles page, for
             // pictures without dictating into them.
             // Debug builds can show the overlay mid-dictation with sample
-            // words, for pictures without a microphone.
+            // words, or while the microphone wakes, for pictures without a
+            // microphone.
             #[cfg(debug_assertions)]
             if std::env::args().any(|a| a == "--preview-overlay") {
-                ctl.seed_preview_overlay();
+                ctl.seed_preview_overlay(controller::Phase::Recording);
+            }
+            #[cfg(debug_assertions)]
+            if std::env::args().any(|a| a == "--preview-starting") {
+                ctl.seed_preview_overlay(controller::Phase::Starting);
             }
             // Debug builds can be forced into the light or dark look, for
             // pictures of both without changing the system setting.

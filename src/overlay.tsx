@@ -106,7 +106,8 @@ function Overlay() {
                   />
                 ))}
               </span>
-              <span>Listening</span>
+              {/* The microphone can take a second to wake; speech counts from "Listening". */}
+              <span>{kind === "starting" ? "Starting mic" : "Listening"}</span>
               {kind === "recording" && <span className="hint">Esc to cancel</span>}
             </>
           )}

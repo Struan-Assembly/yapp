@@ -92,9 +92,10 @@ impl Watch {
         self.asked.get_or_insert(now);
     }
 
-    /// The page answered: everything asked so far is answered.
-    pub fn answered(&mut self) {
-        self.asked = None;
+    /// The page answered: everything asked so far is answered. Returns how
+    /// long the oldest request waited, when one did.
+    pub fn answered(&mut self, now: Instant) -> Option<Duration> {
+        self.asked.take().map(|t| now.duration_since(t))
     }
 
     /// True once a request has gone unanswered for `wait`. Clears it, so one
@@ -126,7 +127,7 @@ mod tests {
         assert!(!w.take_silent(t + wait * 3, wait), "one silence, one reload");
 
         w.ask(t);
-        w.answered();
+        w.answered(t);
         assert!(!w.take_silent(t + wait * 3, wait));
     }
 }
