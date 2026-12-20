@@ -1874,7 +1874,7 @@ function Styles(props: { settings: Settings; save: (patch: Partial<Settings>) =>
                     onClick={() => update(a, rowFor(a)?.style ?? a.builtIn, !rowFor(a)?.autoSend)}
                   />
                 </span>
-                <div className={settings.matchAppStyle ? "" : "dim"}>
+                <div className={"app-style" + (settings.matchAppStyle ? "" : " dim")}>
                   <Select
                     labelledBy={`app-${i}-label`}
                     value={a.style}
