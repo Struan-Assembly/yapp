@@ -1,0 +1,29 @@
+# Windows: Test lab empty state after turning Save recordings on.
+waitfor Settings
+click Settings
+waitfor Dictation
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key pagedown
+wait 1000
+key tab
+key tab
+key tab
+key tab
+key Space
+wait 600
+click Test lab
+wait 800
+waitfor Run again
+shot win-lab-after

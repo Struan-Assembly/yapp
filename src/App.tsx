@@ -2236,36 +2236,37 @@ function TestLab(props: { onError: (e: string) => void; onCount: (n: number) => 
       </section>
 
       <section className="group">
-        <div className="group-head">
-          <h2>{clips?.length === 1 ? "1 recording" : `${clips?.length ?? 0} recordings`}</h2>
-          {clips && clips.length > 0 &&
-            (confirmAll ? (
-              <span className="confirm-inline">
-                <button className="link" onClick={() => setConfirmAll(false)}>
-                  Keep
+        {clips && clips.length > 0 && (
+          <div className="group-head">
+            <h2>{clips?.length === 1 ? "1 recording" : `${clips?.length ?? 0} recordings`}</h2>
+            {confirmAll ? (
+                <span className="confirm-inline">
+                  <button className="link" onClick={() => setConfirmAll(false)}>
+                    Keep
+                  </button>
+                  <button
+                    className="link danger"
+                    onClick={() =>
+                      api
+                        .labDeleteAll()
+                        .then(() => {
+                          setClips([]);
+                          setRuns(null);
+                          setConfirmAll(false);
+                        })
+                        .catch((e) => props.onError(String(e)))
+                    }
+                  >
+                    Delete {clips.length === 1 ? "it" : `all ${clips.length}`}
+                  </button>
+                </span>
+              ) : (
+                <button className="link" onClick={() => setConfirmAll(true)}>
+                  Delete all
                 </button>
-                <button
-                  className="link danger"
-                  onClick={() =>
-                    api
-                      .labDeleteAll()
-                      .then(() => {
-                        setClips([]);
-                        setRuns(null);
-                        setConfirmAll(false);
-                      })
-                      .catch((e) => props.onError(String(e)))
-                  }
-                >
-                  Delete {clips.length === 1 ? "it" : `all ${clips.length}`}
-                </button>
-              </span>
-            ) : (
-              <button className="link" onClick={() => setConfirmAll(true)}>
-                Delete all
-              </button>
-            ))}
-        </div>
+              )}
+          </div>
+        )}
         {clips && clips.length === 0 ? (
           <div className="card empty">
             <p>Nothing saved yet. Dictate anywhere and each recording shows up here.</p>

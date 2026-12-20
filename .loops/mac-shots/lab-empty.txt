@@ -1,0 +1,25 @@
+# Test lab empty state: Save recordings on, then open Test lab.
+waitfor Get started
+click Settings
+waitfor Dictation
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key tab
+key pagedown
+wait 800
+click Save recordings
+wait 600
+click Test lab
+wait 800
+waitfor Run again
+shot mac-lab-after
