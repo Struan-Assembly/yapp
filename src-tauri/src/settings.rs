@@ -61,6 +61,15 @@ pub struct Settings {
     pub save_recordings: bool,
     /// The microphone check in Get started is done or skipped.
     pub mic_checked: bool,
+    /// Code folders linked for project-aware dictation. Paths never logged.
+    pub projects: Vec<ProjectFolder>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFolder {
+    pub path: String,
+    pub enabled: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -139,6 +148,7 @@ impl Default for Settings {
             app_styles: Vec::new(),
             save_recordings: false,
             mic_checked: false,
+            projects: Vec::new(),
         }
     }
 }
@@ -229,6 +239,7 @@ fn parse(text: &str) -> (Settings, Vec<Problem>) {
                 "vocabulary" => keep_good_rows::<VocabRule>(rows),
                 "snippets" => keep_good_rows::<SnippetRow>(rows),
                 "appStyles" => keep_good_rows::<AppStyle>(rows),
+                "projects" => keep_good_rows::<ProjectFolder>(rows),
                 _ => false,
             };
             if dropped {
@@ -302,6 +313,18 @@ mod tests {
         assert_eq!(s.snippets.len(), 1);
         assert_eq!(s.app_styles, [AppStyle { app: "y.exe".into(), style: Style::Casual, auto_send: false }]);
         assert_eq!(problems, [Problem::RowsDropped("appStyles".into())]);
+    }
+
+    #[test]
+    fn a_bad_project_row_drops_only_that_row() {
+        let (s, problems) = parse(
+            r#"{"shortcut":["F5"],"projects":[{"path":"/a/b","enabled":true},{"path":7,"enabled":true},{"path":"/c","enabled":false},"x"]}"#,
+        );
+        assert_eq!(s.shortcut, ["F5"]);
+        let rows: Vec<_> = s.projects.iter().map(|p| (p.path.as_str(), p.enabled)).collect();
+        assert_eq!(rows, [("/a/b", true), ("/c", false)]);
+        assert_eq!(problems, [Problem::RowsDropped("projects".into())]);
+        assert!(parse("{}").0.projects.is_empty());
     }
 
     #[test]

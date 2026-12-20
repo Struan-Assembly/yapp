@@ -21,7 +21,7 @@ use crate::recorder::{MicHealth, Recorder, Recording};
 use crate::settings::{self, Mode, Output, Settings, VocabRule};
 use crate::system_events::{self, SystemEvent};
 use crate::tray::Tray;
-use crate::{apps, lab, models, overlay, paste, permissions, sound, tidy_model};
+use crate::{apps, lab, models, overlay, paste, permissions, projects, sound, tidy_model};
 
 /// Presses shorter than this in hold mode are treated as accidental.
 const MIN_HOLD: Duration = Duration::from_millis(250);
@@ -216,6 +216,8 @@ pub struct Controller {
     background: Mutex<Option<Background>>,
     /// Names in the latest copy, read at key press after the microphone opens.
     copied: Mutex<crate::clipboard::Copied>,
+    /// Index of the linked project folders, scanned in the background.
+    projects: Arc<projects::Manager>,
     model: Mutex<ModelStatus>,
     cancel_download: Mutex<Option<Arc<AtomicBool>>>,
     history: Mutex<History>,
@@ -250,6 +252,7 @@ impl Controller {
             tidy_downloads: std::sync::atomic::AtomicUsize::new(0),
             background: Mutex::new(None),
             copied: Mutex::new(Default::default()),
+            projects: Arc::new(projects::Manager::default()),
             model: Mutex::new(ModelStatus {
                 installed,
                 tidy_installed,
@@ -428,6 +431,7 @@ impl Controller {
 
     pub fn update_settings(&self, new: Settings) -> anyhow::Result<()> {
         let keep_history = new.keep_history;
+        let folders = new.projects.clone();
         {
             // Saved under the lock, so the file and memory always end on the
             // same change when two arrive together.
@@ -438,6 +442,7 @@ impl Controller {
             }
             *current = new;
         }
+        self.projects.set_folders(&folders, self.projects_notify());
         if !keep_history {
             self.clear_history();
         }
@@ -546,6 +551,10 @@ impl Controller {
             // The clipboard is read here, after the microphone opened, so it
             // never delays the start. Release waits for this thread.
             this.copied.lock().unwrap().refresh();
+            // A changed folder is read again in the background; this
+            // dictation uses the index it has.
+            this.projects.refresh_if_stale(this.projects_notify());
+            let project = this.projects.index();
             // The Vocabulary words and copied names steer the decoder, as at release.
             let (phrases, rules, preview) = {
                 let s = this.settings.lock().unwrap();
@@ -585,7 +594,7 @@ impl Controller {
                 match shown {
                     // A preview decoded as release came is dropped with the thread.
                     Ok(Some(p)) if stopped.try_recv() == Err(TryRecvError::Empty) => {
-                        let p = live::shape_preview(&p, &rules);
+                        let p = live::shape_preview_with(&p, &rules, project.as_deref());
                         this.emit_preview(PreviewPayload { settled: p.settled, tail: p.tail });
                     }
                     Ok(_) => {}
@@ -601,7 +610,27 @@ impl Controller {
     /// names in the latest copy.
     fn steering(&self, rules: &[yapp_core::vocab::Rule]) -> Vec<String> {
         let copied = self.copied.lock().unwrap().phrases().to_vec();
-        pipeline::steering(rules, &copied, None)
+        let project = self.projects.index();
+        pipeline::steering(rules, &copied, project.as_deref())
+    }
+
+    /// Tells the Settings page the folder counts changed.
+    fn projects_notify(&self) -> projects::Notify {
+        let (app, projects) = (self.app.clone(), self.projects.clone());
+        Arc::new(move || {
+            let _ = app.emit("yapp://projects", projects.status());
+        })
+    }
+
+    /// One summary per linked folder, for Settings.
+    pub fn project_status(&self) -> Vec<projects::Summary> {
+        self.projects.status()
+    }
+
+    /// Reads the linked folders at startup.
+    pub fn scan_projects(&self) {
+        let folders = self.settings.lock().unwrap().projects.clone();
+        self.projects.set_folders(&folders, self.projects_notify());
     }
 
     /// Stops the background transcription. A chunk in progress finishes on its
@@ -669,6 +698,7 @@ impl Controller {
                 )
             };
             let tidy = if use_tidy { this.tidy_model() } else { None };
+            let project = this.projects.index();
             let opts = pipeline::Options {
                 remove_fillers,
                 spoken_commands,
@@ -676,7 +706,7 @@ impl Controller {
                 snippets: &snippets,
                 style,
                 tidy: tidy.as_deref(),
-                project: None,
+                project: project.as_deref(),
             };
             // Release to here: the tail, stopping the recorder, the phase change and the thread start.
             let begun = released.elapsed();
@@ -846,6 +876,25 @@ impl Controller {
             if let Err(e) = apps::remember(&config_dir(&self.app), &app) {
                 log::warn!("--seed-apps: {e:#}");
             }
+        }
+    }
+
+    /// Three sample linked folders for pictures: one ready, one switched off
+    /// and one that is gone.
+    #[cfg(debug_assertions)]
+    pub fn seed_projects(&self) {
+        let root = std::env::temp_dir().join("yapp-demo-projects");
+        let ready = root.join("dictation-app");
+        let off = root.join("notes-site");
+        for (dir, file) in [(&ready, "controller.rs"), (&ready, "settings.tsx"), (&off, "index.ts")] {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(dir.join(file), "fn start_recording() {}\n");
+        }
+        let row = |p: &std::path::Path, enabled| settings::ProjectFolder { path: p.to_string_lossy().into_owned(), enabled };
+        let mut s = self.settings();
+        s.projects = vec![row(&ready, true), row(&off, false), row(&root.join("old-api"), true)];
+        if let Err(e) = self.update_settings(s) {
+            log::warn!("--seed-projects: {e:#}");
         }
     }
 

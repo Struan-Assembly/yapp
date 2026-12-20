@@ -30,6 +30,22 @@ export interface Settings {
   appStyles: AppStyle[];
   saveRecordings: boolean;
   micChecked: boolean;
+  /** Code folders linked for project-aware dictation. */
+  projects: ProjectFolder[];
+}
+
+export interface ProjectFolder {
+  path: string;
+  enabled: boolean;
+}
+
+/** What a linked folder holds, as indexed in the background. */
+export interface ProjectSummary {
+  path: string;
+  files: number;
+  symbols: number;
+  missing: boolean;
+  scanning: boolean;
 }
 
 export interface AppStyle {
@@ -178,6 +194,9 @@ export const api = {
   copyFileTranscript: () => invoke<void>("copy_file_transcript"),
   /** The saved file's name, or null when the dialog was cancelled. */
   saveFileTranscript: () => invoke<string | null>("save_file_transcript"),
+  projectStatus: () => invoke<ProjectSummary[]>("project_status"),
+  /** The folder picked, or null when the picker was cancelled. */
+  chooseProjectFolder: () => invoke<string | null>("choose_project_folder"),
   windowMaterial: () => invoke<"vibrancy" | "mica" | "none">("window_material"),
 };
 
@@ -191,6 +210,10 @@ export function onProblem(cb: (p: Problem | null) => void): Promise<UnlistenFn> 
 
 export function onModel(cb: (m: ModelStatus) => void): Promise<UnlistenFn> {
   return listen<ModelStatus>("yapp://model", (e) => cb(e.payload));
+}
+
+export function onProjects(cb: (s: ProjectSummary[]) => void): Promise<UnlistenFn> {
+  return listen<ProjectSummary[]>("yapp://projects", (e) => cb(e.payload));
 }
 
 export function onHistory(cb: (entries: HistoryEntry[]) => void): Promise<UnlistenFn> {

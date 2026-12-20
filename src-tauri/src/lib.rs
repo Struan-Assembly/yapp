@@ -12,6 +12,7 @@ mod tidy_model;
 mod paste;
 mod permissions;
 mod problem;
+mod projects;
 mod recorder;
 mod settings;
 mod sound;
@@ -224,6 +225,27 @@ async fn save_file_transcript(files: Files<'_>) -> Result<Option<String>, String
     tauri::async_runtime::spawn_blocking(move || files.save()).await.map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn project_status(ctl: Ctl) -> Vec<projects::Summary> {
+    ctl.project_status()
+}
+
+/// Opens the folder picker and returns the folder chosen, or null when it
+/// was cancelled. Async so the dialog does not block the main thread.
+#[tauri::command]
+async fn choose_project_folder(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .blocking_pick_folder()
+            .map(|p| p.into_path().map(|p| p.to_string_lossy().into_owned()).map_err(|e| e.to_string()))
+            .transpose()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Permissions {
@@ -386,6 +408,10 @@ pub fn run() {
             if std::env::args().any(|a| a == "--seed-apps") {
                 ctl.seed_apps();
             }
+            #[cfg(debug_assertions)]
+            if std::env::args().any(|a| a == "--seed-projects") {
+                ctl.seed_projects();
+            }
             // Debug builds can be told to show a problem, for pictures:
             // --force-problem=shortcut|mic|model|accessibility.
             #[cfg(debug_assertions)]
@@ -419,6 +445,7 @@ pub fn run() {
             overlay::place(&handle);
             ctl.ensure_engine_async();
             ctl.check_tidy_update();
+            ctl.scan_projects();
 
             // Open settings on first run or when setup is incomplete.
             let launched_at_login = std::env::args().any(|a| a == "--background");
@@ -462,6 +489,8 @@ pub fn run() {
             list_apps,
             mic_monitor,
             mic_level,
+            project_status,
+            choose_project_folder,
             lab_list,
             lab_set_expected,
             lab_delete,

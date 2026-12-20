@@ -1,0 +1,7 @@
+# Vocabulary page with linked project folders (run with --seed-projects).
+waitfor Get started
+click Vocabulary
+waitfor Projects
+waitfor Folder not found
+wait 600
+shot mac-projects-light

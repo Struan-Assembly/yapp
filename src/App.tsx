@@ -6,6 +6,7 @@ import {
   onHistory,
   onLab,
   onModel,
+  onProjects,
   onProblem,
   onState,
   onWindowFocus,
@@ -18,6 +19,8 @@ import {
   type Permissions,
   type Phase,
   type Problem,
+  type ProjectFolder,
+  type ProjectSummary,
   type Settings,
   type Snippet,
   type Style,
@@ -167,6 +170,7 @@ export function App() {
   const [problem, setProblem] = useState<Problem | null>(null);
   const [mac, setMac] = useState(true);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [projectStatus, setProjectStatus] = useState<ProjectSummary[]>([]);
   const [page, setPage] = useState<Page>("home");
   const [version, setVersion] = useState("");
   // Saved recordings on disk; the Test lab shows while any exist.
@@ -182,6 +186,7 @@ export function App() {
     api.listMicrophones().then(setMics);
     api.platform().then((p) => setMac(p === "macos"));
     api.getHistory().then(setHistory);
+    api.projectStatus().then(setProjectStatus);
     api.currentProblem().then(setProblem);
     getVersion().then(setVersion, () => {});
     const countClips = () => api.labList().then((c) => setLabCount(c.length), () => {});
@@ -194,6 +199,7 @@ export function App() {
     const unModel = onModel(setModel);
     const unProblem = onProblem(setProblem);
     const unHistory = onHistory(setHistory);
+    const unProjects = onProjects(setProjectStatus);
     // Permissions change in System Settings and microphones come and go,
     // so re-check whenever the window gains focus.
     const unFocus = onWindowFocus(() => {
@@ -206,6 +212,7 @@ export function App() {
       unModel.then((f) => f());
       unProblem.then((f) => f());
       unHistory.then((f) => f());
+      unProjects.then((f) => f());
       unLab.then((f) => f());
       unFocus.then((f) => f());
     };
@@ -362,7 +369,15 @@ export function App() {
             )}
 
             {page === "vocabulary" && (
-              <Vocabulary rules={settings.vocabulary} onChange={(vocabulary) => save({ vocabulary })} />
+              <>
+                <Vocabulary rules={settings.vocabulary} onChange={(vocabulary) => save({ vocabulary })} />
+                <Projects
+                  rows={settings.projects}
+                  status={projectStatus}
+                  onChange={(projects) => save({ projects })}
+                  onError={setError}
+                />
+              </>
             )}
 
             {page === "snippets" && (
@@ -1125,6 +1140,96 @@ function Vocabulary(props: { rules: VocabRule[]; onChange: (rules: VocabRule[]) 
         {rules.length > 0 && <p className="list-note">Click a word to change it.</p>}
       </section>
     </>
+  );
+}
+
+/** The last part of a path, whichever separator it uses. */
+function folderName(path: string) {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
+/** The path with its middle cut out when it is long, keeping the ends. */
+function shortPath(path: string) {
+  return path.length <= 44 ? path : `${path.slice(0, 18)}\u2026${path.slice(-24)}`;
+}
+
+function projectNote(s: ProjectSummary | undefined, enabled: boolean) {
+  if (s?.missing) return "Folder not found";
+  if (!enabled) return "Off";
+  if (!s || s.scanning) return "Indexing\u2026";
+  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  return `${n(s.files, "file")}, ${n(s.symbols, "term")}`;
+}
+
+/** Code folders Yapp reads names from, so file and code names come out as written. */
+function Projects(props: {
+  rows: ProjectFolder[];
+  status: ProjectSummary[];
+  onChange: (rows: ProjectFolder[]) => void;
+  onError: (message: string) => void;
+}) {
+  const add = async () => {
+    try {
+      const path = await api.chooseProjectFolder();
+      if (!path) return;
+      const key = (p: string) => p.replace(/[\\/]+$/, "").toLowerCase();
+      if (props.rows.some((r) => key(r.path) === key(path))) return;
+      props.onChange([...props.rows, { path, enabled: true }]);
+    } catch (e) {
+      props.onError(String(e));
+    }
+  };
+  const set = (i: number, enabled: boolean) =>
+    props.onChange(props.rows.map((r, j) => (j === i ? { ...r, enabled } : r)));
+  return (
+    <section className="group">
+      <div className="group-head">
+        <h2>Projects</h2>
+        <button className="btn" onClick={add}>
+          Add folder
+        </button>
+      </div>
+      {props.rows.length === 0 ? (
+        <div className="card empty">
+          <p>
+            No folders linked. Add a code folder and Yapp will write its file and code names as you say them, in every app.
+          </p>
+        </div>
+      ) : (
+        <div className="card">
+          {props.rows.map((r, i) => {
+            const status = props.status.find((s) => s.path === r.path);
+            const missing = status?.missing ?? false;
+            return (
+              <div className={`row${missing ? " disabled" : ""}`} key={r.path}>
+                <div className="text">
+                  <label className="title" id={`project-${i}-label`} htmlFor={`project-${i}`}>
+                    {folderName(r.path)}
+                  </label>
+                  <div className="hint" title={r.path}>
+                    {shortPath(r.path)}
+                  </div>
+                  <div className="hint">{projectNote(status, r.enabled)}</div>
+                </div>
+                <button className="btn" aria-label={`Remove ${folderName(r.path)}`} onClick={() => props.onChange(props.rows.filter((_, j) => j !== i))}>
+                  Remove
+                </button>
+                <button
+                  id={`project-${i}`}
+                  className="switch"
+                  role="switch"
+                  aria-checked={r.enabled}
+                  aria-labelledby={`project-${i}-label`}
+                  onClick={() => set(i, !r.enabled)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <p className="list-note">Folders are read on this computer only. Names stay in memory.</p>
+    </section>
   );
 }
 

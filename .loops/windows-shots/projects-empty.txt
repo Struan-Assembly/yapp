@@ -1,0 +1,6 @@
+# Windows: Vocabulary page with no linked folders.
+waitfor Vocabulary
+click Vocabulary
+waitfor Projects
+wait 500
+shot win-projects-empty

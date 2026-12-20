@@ -1,0 +1,7 @@
+# Projects card with no linked folders.
+waitfor Get started
+click Vocabulary
+waitfor Projects
+wait 500
+tree
+shot mac-projects-empty-light
