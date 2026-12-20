@@ -1,0 +1,15 @@
+# Windows: Vocabulary with a word-only row above a heard-to-written row.
+waitfor Download
+click Vocabulary
+waitfor Write it as
+click Write it as
+keys Kubernetes
+key return
+wait 400
+click Yapp hears
+keys open ai
+key tab
+keys OpenAI
+key return
+wait 600
+shot win-vocab-rows

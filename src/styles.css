@@ -872,7 +872,26 @@ label.title {
   gap: 10px;
   padding: 3px 10px;
   border-radius: var(--radius-sm);
+  position: relative;
   transition: background 0.12s;
+}
+
+/* Inset separators between saved rows; they step aside around the
+   highlighted row so its rounded pill stays crisp. */
+.vocab + .vocab::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 10px;
+  right: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.vocab:hover::before,
+.vocab:focus-within::before,
+.vocab:hover + .vocab::before,
+.vocab:focus-within + .vocab::before {
+  opacity: 0;
 }
 
 .vocab:hover,
@@ -989,13 +1008,16 @@ label.title {
 .vocab.snip {
   grid-template-columns: minmax(120px, 0.4fr) 1fr 26px;
   align-items: start;
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding-top: 7px;
+  padding-bottom: 7px;
 }
 
 .quiet.snip-cue {
   font-weight: var(--fw-strong);
   margin-top: 0;
+  height: auto;
+  padding: 6px 10px;
+  line-height: 1.4;
 }
 
 .list-note {
