@@ -189,13 +189,14 @@ fn matches(text: &str, tokens: &[std::ops::Range<usize>], lower: &[String], star
     })
 }
 
-/// Whether token `i` begins a sentence: it is first, follows a line break, or
-/// follows a token ending in `.`, `?` or `!`.
+/// Whether token `i` begins a sentence: it is first, follows a line break,
+/// a `- ` list marker or a token ending in `.`, `?` or `!` (a `1.` marker too).
 fn starts_sentence(text: &str, tokens: &[std::ops::Range<usize>], i: usize) -> bool {
     let Some(prev) = i.checked_sub(1).map(|p| &tokens[p]) else {
         return true;
     };
     text[prev.end..tokens[i].start].contains('\n')
+        || &text[prev.clone()] == "-" && starts_sentence(text, tokens, i - 1)
         || text[prev.clone()].trim_end_matches(['"', '\'', ')', ']', '”', '’']).ends_with(['.', '?', '!'])
 }
 
@@ -286,6 +287,15 @@ mod tests {
             "Kubernetes is down. Restart kubernetes? Kubernetes.\nKubernetes"
         );
         assert_eq!(apply("Eye phone works. \"Eye phone\" too", &r), "iPhone works. \"iPhone\" too");
+    }
+
+    #[test]
+    fn a_list_item_starts_a_sentence() {
+        let r = rules(&[("cooper netties", "kubernetes")]);
+        assert_eq!(
+            apply("Down:\n- cooper netties\n1. cooper netties\nnot - cooper netties", &r),
+            "Down:\n- Kubernetes\n1. Kubernetes\nnot - kubernetes"
+        );
     }
 
     #[test]

@@ -627,4 +627,12 @@ mod tests {
         assert_eq!(n("Total: \"seventy five\" items.\nDone."), "Total: \"75\" items.\nDone.");
         assert_eq!(n(""), "");
     }
+
+    #[test]
+    fn keeps_list_markers_and_paragraphs() {
+        assert_eq!(
+            n("Order:\n1. twenty five chairs\n2. three tables\n\n- forty two cups\n- one hundred plates"),
+            "Order:\n1. 25 chairs\n2. three tables\n\n- 42 cups\n- 100 plates"
+        );
+    }
 }

@@ -75,23 +75,55 @@ pub(crate) fn is_filler(w: &str) -> bool {
         && w != "err"
 }
 
-/// True when text so far ends a sentence, so the next word starts a new one.
+/// The words of `text`, the line breaks before each word, and the line
+/// breaks after the last. Breaks come from earlier stages (Tidy's paragraphs
+/// and lists) and are kept as they are.
+fn split(text: &str) -> (Vec<Word>, Vec<usize>, usize) {
+    let mut words = Vec::new();
+    let mut breaks = Vec::new();
+    let mut newlines = 0;
+    for piece in text.split(' ') {
+        for (k, line) in piece.split('\n').enumerate() {
+            newlines += usize::from(k > 0);
+            for token in line.split_whitespace() {
+                words.push(Word::parse(token));
+                breaks.push(newlines);
+                newlines = 0;
+            }
+        }
+    }
+    (words, breaks, newlines)
+}
+
+/// Adds `n` line breaks after the text so far, joined to any breaks already there.
+fn push_breaks(out: &mut Vec<Item>, n: usize) {
+    if n == 0 {
+        return;
+    }
+    match out.last_mut() {
+        Some(Item::Break(m)) => *m += n,
+        _ => out.push(Item::Break(n)),
+    }
+}
+
+/// True when text so far ends a sentence or opens a `- ` list item, so the
+/// next word starts a new one. A numbered item's `1.` ends a sentence already.
 fn at_sentence_start(out: &[Item]) -> bool {
     match out.last() {
         None | Some(Item::Break(_)) => true,
-        Some(Item::Word(w)) => w.ends_sentence(),
+        Some(Item::Word(w)) => w.ends_sentence() || w.text() == "-",
     }
 }
 
 /// Whether the two-word command at `words[i]` is set off from the speech around
-/// it: a pause or nothing before it, and a pause or nothing after it.
-fn stands_alone(words: &[Word], i: usize, out: &[Item]) -> bool {
+/// it: a pause, a line break or nothing before it, and the same after it.
+fn stands_alone(words: &[Word], breaks: &[usize], i: usize, out: &[Item]) -> bool {
     // `out` too, because a removed filler may sit between the pause and the command.
     let before = match out.last() {
         None | Some(Item::Break(_)) => true,
         Some(Item::Word(w)) => w.ends_with_pause() || words[i - 1].ends_with_pause(),
     };
-    let after = i + 2 == words.len() || words[i + 1].ends_with_pause();
+    let after = i + 2 == words.len() || words[i + 1].ends_with_pause() || breaks[i + 2] > 0;
     before && after
 }
 
@@ -129,13 +161,14 @@ pub fn clean_with_action(text: &str, remove_fillers: bool, spoken_commands: bool
     if !remove_fillers && !spoken_commands {
         return (text.to_string(), None);
     }
-    let words: Vec<Word> = text.split_whitespace().map(Word::parse).collect();
+    let (words, breaks, trailing) = split(text);
     let mut out: Vec<Item> = Vec::new();
     let mut changed = false;
     let mut action = None;
     let mut capitalise_next = false;
     let mut i = 0;
     while i < words.len() {
+        push_breaks(&mut out, breaks[i]);
         let w = &words[i];
         let lower = w.lower();
 
@@ -155,13 +188,13 @@ pub fn clean_with_action(text: &str, remove_fillers: bool, spoken_commands: bool
         }
 
         if spoken_commands && w.trail.is_empty() {
-            let next = words.get(i + 1).filter(|n| n.lead.is_empty()).map(Word::lower);
+            let next = words.get(i + 1).filter(|n| n.lead.is_empty() && breaks[i + 1] == 0).map(Word::lower);
             let key = match (lower.as_str(), next.as_deref()) {
                 ("press", Some("enter")) => Some(KeyAction::Enter),
                 ("press", Some("tab")) => Some(KeyAction::Tab),
                 _ => None,
             };
-            if key.is_some() && i + 2 == words.len() && stands_alone(&words, i, &out) {
+            if key.is_some() && i + 2 == words.len() && stands_alone(&words, &breaks, i, &out) {
                 changed = true;
                 action = key;
                 trim_pause(&mut out);
@@ -173,18 +206,15 @@ pub fn clean_with_action(text: &str, remove_fillers: bool, spoken_commands: bool
                 ("scratch", Some("that")) => Some(0),
                 _ => None,
             };
-            if let Some(breaks) = command.filter(|_| stands_alone(&words, i, &out)) {
+            if let Some(lines) = command.filter(|_| stands_alone(&words, &breaks, i, &out)) {
                 changed = true;
                 i += 2;
                 capitalise_next = true;
-                if breaks == 0 {
+                if lines == 0 {
                     scratch(&mut out);
                 } else {
                     trim_pause(&mut out);
-                    match out.last_mut() {
-                        Some(Item::Break(n)) => *n += breaks,
-                        _ => out.push(Item::Break(breaks)),
-                    }
+                    push_breaks(&mut out, lines);
                 }
                 continue;
             }
@@ -197,6 +227,9 @@ pub fn clean_with_action(text: &str, remove_fillers: bool, spoken_commands: bool
         }
         out.push(Item::Word(word));
         i += 1;
+    }
+    if action.is_none() {
+        push_breaks(&mut out, trailing);
     }
     if !changed {
         return (text.to_string(), None);
@@ -364,5 +397,17 @@ mod tests {
     #[test]
     fn text_with_nothing_to_clean_is_unchanged() {
         assert_eq!(both("Nothing   to clean here.\n"), "Nothing   to clean here.\n");
+    }
+
+    #[test]
+    fn keeps_tidys_paragraphs_and_lists() {
+        // Filler removal used to join everything onto one line.
+        assert_eq!(both("Hi all.\n\nUm, see you there."), "Hi all.\n\nSee you there.");
+        assert_eq!(both("Bring\n- um milk\n- eggs, uh, bread"), "Bring\n- Milk\n- eggs, bread");
+        assert_eq!(both("Steps:\n1. plan\n2. uh build\n3. ship"), "Steps:\n1. plan\n2. Build\n3. ship");
+        // Commands and the key action work as before around them.
+        assert_eq!(keys("Bring\n- milk\n- eggs. Press enter."), ("Bring\n- milk\n- eggs.".into(), Some(KeyAction::Enter)));
+        assert_eq!(both("Bring\n- milk\n- eggs. New paragraph. Thanks."), "Bring\n- milk\n- eggs.\n\nThanks.");
+        assert_eq!(both("Done.\n\nCall Sam. Scratch that. Call Jo."), "Done.\n\nCall Jo.");
     }
 }

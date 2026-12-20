@@ -218,7 +218,7 @@ pub fn shape(transcript: &str, opts: &Options, t: &mut Timings, action: &mut Opt
     // stays as is.
     let clock = Instant::now();
     let tidied = match opts.tidy.and_then(|m| m.lock().ok()) {
-        Some(mut tidy) => tidy.run(transcript, !opts.remove_fillers).ok(),
+        Some(mut tidy) => tidy.run_with(transcript, !opts.remove_fillers, opts.style != Some(Style::Plain)).ok(),
         None => None,
     };
     let transcript = tidied.as_deref().unwrap_or(transcript);
@@ -357,6 +357,25 @@ mod tests {
         let shaped = |said: &str| shape(said, &opts, &mut Timings::default(), &mut None);
         assert_eq!(shaped("Call transcribe timed in controller dot rs.").as_deref(), Some("Call TranscribeTimed in controller.rs."));
         assert_eq!(shaped("Controller dot rs.").as_deref(), Some("saved text"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tidys_paragraphs_and_lists_survive_every_stage() {
+        let (root, index) = project_index("lists");
+        let rules = [vocab::Rule { heard: "cooper netties".into(), written: "kubernetes".into() }];
+        let opts = |style| Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &[], style, tidy: None, project: Some(&index) };
+        let shaped = |said: &str, style| shape(said, &opts(style), &mut Timings::default(), &mut None);
+        // As Tidy writes a dictation with a paragraph and two lists.
+        let said = "Hi all.\n\nUm, two things\n- cooper netties is down\n- fix controller dot rs\n\nSteps\n1. buy three hundred servers\n2. uh restart them. Press enter.";
+        assert_eq!(
+            shaped(said, Some(Style::Sentences)).as_deref(),
+            Some("Hi all.\n\nTwo things\n- Kubernetes is down\n- fix controller.rs\n\nSteps\n1. buy 300 servers\n2. Restart them.")
+        );
+        assert_eq!(
+            shaped(said, Some(Style::Casual)).as_deref(),
+            Some("Hi all.\n\nTwo things\n- Kubernetes is down\n- fix controller.rs\n\nSteps\n1. buy 300 servers\n2. Restart them")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

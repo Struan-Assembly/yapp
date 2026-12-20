@@ -31,12 +31,27 @@ fn trailing_breaks(text: &str) -> String {
     text[text.trim_end().len()..].chars().filter(|c| *c == '\n').collect()
 }
 
+/// The length of the list marker that opens `line`: `- ` or `12. `.
+fn list_marker(line: &str) -> Option<usize> {
+    if line.starts_with("- ") {
+        return Some(2);
+    }
+    let digits = line.find(|c: char| !c.is_ascii_digit())?;
+    (digits > 0 && line[digits..].starts_with(". ")).then_some(digits + 2)
+}
+
+/// A capital for the first word, after any list marker, and a full stop at
+/// the end, unless the text ends in a list item, which reads as a list.
 fn sentences(text: &str) -> String {
     let body = text.trim_end();
-    let Some(i) = body.find(char::is_alphanumeric) else { return body.to_string() + &trailing_breaks(text) };
+    let skip = list_marker(body).unwrap_or(0);
+    let Some(i) = body[skip..].find(char::is_alphanumeric).map(|i| i + skip) else {
+        return body.to_string() + &trailing_breaks(text);
+    };
     let first = body[i..].chars().next().unwrap_or_default();
     let mut out = format!("{}{}{}", &body[..i], first.to_uppercase(), &body[i + first.len_utf8()..]);
-    if out.ends_with(char::is_alphanumeric) {
+    let last_line = out.rsplit('\n').next().unwrap_or_default();
+    if out.ends_with(char::is_alphanumeric) && list_marker(last_line).is_none() {
         out.push('.');
     }
     out + &trailing_breaks(text)
@@ -168,5 +183,17 @@ mod tests {
         assert_eq!(apply("First line.\nSecond line.", Style::Plain), "first line\nsecond line");
         assert_eq!(apply("Version 3.5 is out.", Style::Plain), "version 3.5 is out");
         assert_eq!(apply("I'm done.", Style::Plain), "I'm done");
+    }
+
+    #[test]
+    fn keeps_paragraphs_and_list_markers() {
+        let list = "Bring these\n- milk\n- eggs";
+        assert_eq!(apply(list, Style::Sentences), "Bring these\n- milk\n- eggs");
+        assert_eq!(apply("1. plan it\n2. build it", Style::Sentences), "1. Plan it\n2. build it");
+        assert_eq!(apply("- milk\n- eggs.", Style::Sentences), "- Milk\n- eggs.");
+        assert_eq!(apply("Hi all.\n\nsee you there", Style::Sentences), "Hi all.\n\nsee you there.");
+        assert_eq!(apply(list, Style::Casual), list);
+        assert_eq!(apply("Steps:\n1. plan.\n2. ship.", Style::Casual), "Steps:\n1. plan.\n2. ship");
+        assert_eq!(apply("Hi all.\n\nSee you there.", Style::Casual), "Hi all.\n\nSee you there");
     }
 }

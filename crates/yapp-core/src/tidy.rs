@@ -27,6 +27,13 @@ pub const TIDY_FILES: [&str; 3] = ["tagger.onnx", "tokenizer.json", "config.json
 /// fewest mistakes.
 const DELETE_CONFIDENCE: f32 = 0.8;
 
+/// How sure the model must be before a word starts a paragraph or a list
+/// item: the summed chance of every keep label with that break. Below this
+/// the word gets the best keep label with no break. Chosen to match
+/// [`DELETE_CONFIDENCE`], not measured: a wrong break changes the layout of
+/// the whole dictation, so it needs the same certainty as a deletion.
+const BREAK_CONFIDENCE: f32 = 0.8;
+
 /// Longest line the tagger reads at once, in words. Longer lines are tagged in
 /// pieces of this size.
 const MAX_WORDS: usize = 150;
@@ -35,7 +42,17 @@ const MAX_WORDS: usize = 150;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Label {
     Delete,
-    Keep { punct: Punct, case: Case },
+    Keep { punct: Punct, case: Case, brk: Break },
+}
+
+/// What comes before the word: a space, a blank line, or the start of a list
+/// item. Tidy v2 models know only [`Break::None`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Break {
+    None,
+    Paragraph,
+    Bullet,
+    Numbered,
 }
 
 /// The word's trailing `, . ? !` after tidying.
@@ -54,7 +71,9 @@ pub enum Case {
 }
 
 impl Label {
-    /// Parses a label name from the model's config: `D`, or `K|<punct>|<case>`.
+    /// Parses a label name from the model's config: `D`, `K|<punct>|<case>`
+    /// (Tidy v2, no break) or `K|<punct>|<case>|<break>` with `none`, `para`,
+    /// `bullet` or `num`.
     pub fn parse(name: &str) -> Option<Self> {
         if name == "D" {
             return Some(Label::Delete);
@@ -75,15 +94,55 @@ impl Label {
             "lower" => Case::Lower,
             _ => return None,
         };
-        parts.next().is_none().then_some(Label::Keep { punct, case })
+        let brk = match parts.next() {
+            None => Break::None,
+            Some("none") => Break::None,
+            Some("para") => Break::Paragraph,
+            Some("bullet") => Break::Bullet,
+            Some("num") => Break::Numbered,
+            Some(_) => return None,
+        };
+        parts.next().is_none().then_some(Label::Keep { punct, case, brk })
+    }
+
+    fn brk(&self) -> Break {
+        match self {
+            Label::Keep { brk, .. } => *brk,
+            Label::Delete => Break::None,
+        }
+    }
+
+    fn set_brk(&mut self, to: Break) {
+        if let Label::Keep { brk, .. } = self {
+            *brk = to;
+        }
     }
 }
 
-/// Applies one label per word and joins the result with spaces.
+/// Applies one label per word and joins the result with spaces, or with the
+/// label's break: a blank line, `- ` for a bullet, `1. `, `2. ` for each
+/// numbered item, counting again from 1 after any other break.
 pub fn apply(words: &[&str], labels: &[Label]) -> String {
-    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    let mut out = String::new();
+    let mut number = 0;
+    let mut first = true;
     for (word, label) in words.iter().zip(labels) {
-        let Label::Keep { punct, case } = *label else { continue };
+        let Label::Keep { punct, case, brk } = *label else { continue };
+        let newline = if first { "" } else { "\n" };
+        match brk {
+            Break::None if !first => out.push(' '),
+            Break::None => {}
+            Break::Paragraph => out.push_str(if first { "" } else { "\n\n" }),
+            Break::Bullet => out.push_str(&format!("{newline}- ")),
+            Break::Numbered => {
+                number += 1;
+                out.push_str(&format!("{newline}{number}. "));
+            }
+        }
+        if !matches!(brk, Break::None | Break::Numbered) {
+            number = 0;
+        }
+        first = false;
         let core = word.trim_end_matches([',', '.', '?', '!']);
         let trail = &word[core.len()..];
         let core = match case {
@@ -96,9 +155,10 @@ pub fn apply(words: &[&str], labels: &[Label]) -> String {
             Punct::None => String::new(),
             Punct::Set(c) => c.to_string(),
         };
-        out.push(core + &trail);
+        out.push_str(&core);
+        out.push_str(&trail);
     }
-    out.join(" ")
+    out
 }
 
 fn upper_first(w: &str) -> String {
@@ -135,7 +195,21 @@ const MEANT: [&str; 6] = ["so", "well", "basically", "actually", "okay", "and"];
 /// seam fix on the word after it are undone. Without this the model, on text
 /// with little punctuation, cut a "for" out of "can do for you ask what you
 /// can do for your country".
-const UNCHANGED: Label = Label::Keep { punct: Punct::Keep, case: Case::Keep };
+const UNCHANGED: Label = Label::Keep { punct: Punct::Keep, case: Case::Keep, brk: Break::None };
+
+/// Puts back the deleted run `labels[from..to]` and undoes the seam fix on the
+/// word after it. A break the model gave that word moves to the first word
+/// put back, which now starts the paragraph or item.
+fn restore(labels: &mut [Label], from: usize, to: usize) {
+    let brk = labels.get(to).map_or(Break::None, Label::brk);
+    for l in &mut labels[from..to] {
+        *l = UNCHANGED;
+    }
+    labels[from].set_brk(brk);
+    if let Some(next) = labels.get_mut(to) {
+        *next = UNCHANGED;
+    }
+}
 
 /// Words of filler phrases, which [`keep_fillers`] puts back.
 const FILLER_WORDS: [&str; 16] =
@@ -156,12 +230,7 @@ pub fn keep_fillers(words: &[&str], labels: &mut [Label]) {
             end += 1;
         }
         if words[i..end].iter().all(|w| FILLER_WORDS.contains(&core(w).as_str())) {
-            for l in &mut labels[i..end] {
-                *l = UNCHANGED;
-            }
-            if let Some(next) = labels.get_mut(end) {
-                *next = UNCHANGED;
-            }
+            restore(labels, i, end);
         }
         i = end;
     }
@@ -180,6 +249,11 @@ pub fn guard(words: &[&str], labels: &mut [Label]) {
             if let Some(Label::Keep { punct, .. }) = i.checked_sub(1).and_then(|p| labels.get_mut(p)) {
                 *punct = Punct::Keep;
             }
+            // The command makes its own break; one from the model after it
+            // would double it.
+            if let Some(next) = labels.get_mut(i + 2) {
+                next.set_brk(Break::None);
+            }
         }
     }
     let mut i = 0;
@@ -194,12 +268,7 @@ pub fn guard(words: &[&str], labels: &mut [Label]) {
         }
         let run = &words[i..end];
         if run.iter().all(|w| MEANT.contains(&core(w).as_str())) {
-            for l in &mut labels[i..end] {
-                *l = Label::Keep { punct: Punct::Keep, case: Case::Keep };
-            }
-            if let Some(next) = labels.get_mut(end) {
-                *next = Label::Keep { punct: Punct::Keep, case: Case::Keep };
-            }
+            restore(labels, i, end);
             i = end;
             continue;
         }
@@ -222,14 +291,51 @@ pub fn guard(words: &[&str], labels: &mut [Label]) {
             || punctuated && repeated
             || run.last().is_some_and(|w| matches!(core(w).as_str(), "no" | "wait" | "actually"));
         if figure && !marked || !(punctuated || fillers || repeated || corrected) {
-            for l in &mut labels[i..end] {
-                *l = Label::Keep { punct: Punct::Keep, case: Case::Keep };
-            }
-            if let Some(next) = labels.get_mut(end) {
-                *next = Label::Keep { punct: Punct::Keep, case: Case::Keep };
-            }
+            restore(labels, i, end);
         }
         i = end;
+    }
+    guard_breaks(labels);
+}
+
+/// Takes out breaks the dictation gives no room for: a blank line before the
+/// first word, and a list of one item, so "first time I saw it" never becomes
+/// a list. A list is a run of items of one kind, ended by a blank line, an
+/// item of the other kind or the end of the line.
+pub fn guard_breaks(labels: &mut [Label]) {
+    if let Some(first) = labels.iter_mut().find(|l| **l != Label::Delete) {
+        if first.brk() == Break::Paragraph {
+            first.set_brk(Break::None);
+        }
+    }
+    let mut items: Vec<usize> = Vec::new();
+    let mut kind = Break::None;
+    let end_list = |items: &mut Vec<usize>, labels: &mut [Label]| {
+        if items.len() == 1 {
+            labels[items[0]].set_brk(Break::None);
+        }
+        items.clear();
+    };
+    for i in 0..labels.len() {
+        match labels[i].brk() {
+            Break::None => {}
+            Break::Paragraph => end_list(&mut items, labels),
+            b => {
+                if b != kind {
+                    end_list(&mut items, labels);
+                    kind = b;
+                }
+                items.push(i);
+            }
+        }
+    }
+    end_list(&mut items, labels);
+}
+
+/// Takes every break out, for text that must stay one line of words.
+pub fn strip_breaks(labels: &mut [Label]) {
+    for l in labels {
+        l.set_brk(Break::None);
     }
 }
 
@@ -333,8 +439,8 @@ pub fn mend_seams(words: &[&str], labels: &mut [Label]) {
         });
         let core = words[i].trim_end_matches([',', '.', '?', '!']);
         if after_deleted_stop && runs_on && LOWER_AFTER_SEAM.contains(&core.to_lowercase().as_str()) {
-            if let Label::Keep { punct, case: Case::Keep | Case::Upper } = labels[i] {
-                labels[i] = Label::Keep { punct, case: Case::Lower };
+            if let Label::Keep { punct, case: Case::Keep | Case::Upper, brk } = labels[i] {
+                labels[i] = Label::Keep { punct, case: Case::Lower, brk };
             }
         }
         last_kept = Some(i);
@@ -343,6 +449,9 @@ pub fn mend_seams(words: &[&str], labels: &mut [Label]) {
 
 /// The label for one word from its logits: delete only when the model gives
 /// deleting at least [`DELETE_CONFIDENCE`], otherwise the most likely keep.
+/// A keep with a break needs its break at [`BREAK_CONFIDENCE`], summed over
+/// the keep labels with that break; otherwise the most likely keep with no
+/// break.
 fn pick(logits: &[f32], labels: &[Label]) -> usize {
     let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let exp: Vec<f32> = logits.iter().map(|l| (l - max).exp()).collect();
@@ -353,10 +462,21 @@ fn pick(logits: &[f32], labels: &[Label]) -> usize {
             return d;
         }
     }
-    (0..logits.len())
-        .filter(|&k| Some(k) != delete)
-        .max_by(|&a, &b| logits[a].total_cmp(&logits[b]))
-        .unwrap_or(0)
+    let best = |allowed: &dyn Fn(Break) -> bool| {
+        (0..logits.len())
+            .filter(|&k| Some(k) != delete && allowed(labels[k].brk()))
+            .max_by(|&a, &b| logits[a].total_cmp(&logits[b]))
+    };
+    let keep = best(&|_| true).unwrap_or(0);
+    let brk = labels[keep].brk();
+    if brk == Break::None || delete == Some(keep) {
+        return keep;
+    }
+    let chance: f32 = (0..logits.len()).filter(|&k| Some(k) != delete && labels[k].brk() == brk).map(|k| exp[k]).sum::<f32>() / sum;
+    if chance >= BREAK_CONFIDENCE {
+        return keep;
+    }
+    best(&|b| b == Break::None).unwrap_or(keep)
 }
 
 /// The loaded tidy model.
@@ -434,7 +554,7 @@ impl Tidy {
             bail!("tagger gives {classes} labels, config names {}", self.labels.len());
         }
         // The label of a word is read from its first sub-word token.
-        let mut labels = vec![Label::Keep { punct: Punct::Keep, case: Case::Keep }; words.len()];
+        let mut labels = vec![UNCHANGED; words.len()];
         let mut prev = None;
         for (i, word) in enc.get_word_ids().iter().enumerate() {
             if let Some(w) = *word {
@@ -454,6 +574,12 @@ impl Tidy {
     /// `keep_fillers` leaves um, uh, you know and the like in place, for when
     /// Remove filler words is off.
     pub fn run(&mut self, text: &str, keep_fillers: bool) -> Result<String> {
+        self.run_with(text, keep_fillers, true)
+    }
+
+    /// Like [`Tidy::run`]; with `allow_structure` false (the plain style, for
+    /// code and terminals) the model adds no paragraphs or lists.
+    pub fn run_with(&mut self, text: &str, keep_fillers: bool, allow_structure: bool) -> Result<String> {
         let mut lines = Vec::new();
         for line in text.split('\n') {
             let words: Vec<&str> = line.split_whitespace().collect();
@@ -462,9 +588,13 @@ impl Tidy {
                 continue;
             }
             let mut labels = self.tag(&words)?;
+            if !allow_structure {
+                strip_breaks(&mut labels);
+            }
             guard(&words, &mut labels);
             if keep_fillers {
                 self::keep_fillers(&words, &mut labels);
+                guard_breaks(&mut labels);
             }
             mend_seams(&words, &mut labels);
             lines.push(if acceptable(&words, &labels) { apply(&words, &labels) } else { line.to_string() });
@@ -477,14 +607,14 @@ impl Tidy {
 mod tests {
     use super::*;
 
-    const K: Label = Label::Keep { punct: Punct::Keep, case: Case::Keep };
+    const K: Label = Label::Keep { punct: Punct::Keep, case: Case::Keep, brk: Break::None };
 
     #[test]
     fn parses_every_label_the_model_uses() {
         assert_eq!(Label::parse("D"), Some(Label::Delete));
         assert_eq!(Label::parse("K|keep|keep"), Some(K));
-        assert_eq!(Label::parse("K|,|upper"), Some(Label::Keep { punct: Punct::Set(','), case: Case::Upper }));
-        assert_eq!(Label::parse("K|none|lower"), Some(Label::Keep { punct: Punct::None, case: Case::Lower }));
+        assert_eq!(Label::parse("K|,|upper"), Some(Label::Keep { punct: Punct::Set(','), case: Case::Upper, brk: Break::None }));
+        assert_eq!(Label::parse("K|none|lower"), Some(Label::Keep { punct: Punct::None, case: Case::Lower, brk: Break::None }));
         assert_eq!(Label::parse("K|;|keep"), None);
         assert_eq!(Label::parse("X"), None);
     }
@@ -499,19 +629,19 @@ mod tests {
     #[test]
     fn fixes_the_seam_after_a_deleted_start() {
         let words = ["Um,", "so", "the", "build", "failed."];
-        let up = Label::Keep { punct: Punct::None, case: Case::Upper };
+        let up = Label::Keep { punct: Punct::None, case: Case::Upper, brk: Break::None };
         assert_eq!(apply(&words, &[Label::Delete, up, K, K, K]), "So the build failed.");
     }
 
     #[test]
     fn never_lowercases_i_or_acronyms() {
-        let low = Label::Keep { punct: Punct::Keep, case: Case::Lower };
+        let low = Label::Keep { punct: Punct::Keep, case: Case::Lower, brk: Break::None };
         assert_eq!(apply(&["I'm", "NASA", "iPhone", "Then"], &[low, low, low, low]), "I'm NASA iPhone then");
     }
 
     #[test]
     fn deletes_only_when_sure() {
-        let labels = [Label::Delete, K, Label::Keep { punct: Punct::None, case: Case::Keep }];
+        let labels = [Label::Delete, K, Label::Keep { punct: Punct::None, case: Case::Keep, brk: Break::None }];
         // Delete at about 0.58: kept, with the likelier keep label.
         assert_eq!(pick(&[2.0, 1.0, 1.5], &labels), 2);
         // Delete at about 0.94: deleted.
@@ -521,7 +651,7 @@ mod tests {
     #[test]
     fn guard_keeps_only_deletions_the_transcript_marks() {
         let d = Label::Delete;
-        let up = Label::Keep { punct: Punct::Keep, case: Case::Upper };
+        let up = Label::Keep { punct: Punct::Keep, case: Case::Upper, brk: Break::None };
         // Unmarked: put back, with the seam fix after it.
         let words = ["can", "do", "for", "you", "ask"];
         let mut labels = [K, K, d, K, up];
@@ -566,8 +696,8 @@ mod tests {
 
     #[test]
     fn guard_keeps_the_punctuation_around_a_spoken_command() {
-        let none = Label::Keep { punct: Punct::None, case: Case::Keep };
-        let upper = Label::Keep { punct: Punct::None, case: Case::Upper };
+        let none = Label::Keep { punct: Punct::None, case: Case::Keep, brk: Break::None };
+        let upper = Label::Keep { punct: Punct::None, case: Case::Upper, brk: Break::None };
         let words = ["Thanks,", "new", "line.", "Bye."];
         let mut labels = [none, upper, none, K];
         guard(&words, &mut labels);
@@ -577,7 +707,7 @@ mod tests {
     #[test]
     fn fillers_stay_when_asked() {
         let d = Label::Delete;
-        let up = Label::Keep { punct: Punct::Keep, case: Case::Upper };
+        let up = Label::Keep { punct: Punct::Keep, case: Case::Upper, brk: Break::None };
         let words = ["Um,", "you", "know,", "the", "the", "report."];
         let mut labels = [d, d, d, up, d, K];
         keep_fillers(&words, &mut labels);
@@ -689,5 +819,103 @@ mod tests {
         assert!(acceptable(&["Tuesday.", "No", "wait.", "Thursday."], &[d, d, d, K]));
         assert!(!acceptable(&["Um."], &[d]));
         assert!(acceptable(&["the", "the", "end."], &[d, K, K]));
+    }
+
+    fn brk(b: Break) -> Label {
+        Label::Keep { punct: Punct::Keep, case: Case::Keep, brk: b }
+    }
+    const P: Label = Label::Keep { punct: Punct::Keep, case: Case::Keep, brk: Break::Paragraph };
+    const B: Label = Label::Keep { punct: Punct::Keep, case: Case::Keep, brk: Break::Bullet };
+    const N: Label = Label::Keep { punct: Punct::Keep, case: Case::Keep, brk: Break::Numbered };
+
+    #[test]
+    fn parses_tidy_v3_labels_with_a_break() {
+        assert_eq!(Label::parse("K|keep|keep|none"), Some(K));
+        assert_eq!(Label::parse("K|keep|keep|para"), Some(P));
+        assert_eq!(Label::parse("K|keep|keep|bullet"), Some(B));
+        assert_eq!(
+            Label::parse("K|.|upper|num"),
+            Some(Label::Keep { punct: Punct::Set('.'), case: Case::Upper, brk: Break::Numbered })
+        );
+        assert_eq!(Label::parse("K|keep|keep|table"), None);
+        assert_eq!(Label::parse("K|keep|keep|none|x"), None);
+    }
+
+    #[test]
+    fn breaks_only_when_sure() {
+        let labels = [Label::Delete, K, P, brk(Break::Paragraph)];
+        // Paragraph labels at about 0.69 together: no break, the best keep without one.
+        assert_eq!(pick(&[0.0, 1.0, 2.0, 0.0], &labels), 1);
+        // Paragraph labels at about 0.89 together: the likelier of them.
+        assert_eq!(pick(&[0.0, 0.0, 2.5, 1.5], &labels), 2);
+        // Tidy v2 labels pick as before.
+        assert_eq!(pick(&[0.0, 1.0], &[Label::Delete, K]), 1);
+    }
+
+    #[test]
+    fn a_list_needs_two_items() {
+        let words = ["first", "time", "I", "saw", "it."];
+        let mut labels = [B, K, K, K, K];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [K; 5]);
+        // Two items stay a list; one of another kind, or after a blank line, does not.
+        let words = ["Buy", "milk", "eggs", "Then", "call", "Sam", "Jo"];
+        let mut labels = [K, B, B, P, N, K, B];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [K, B, B, P, K, K, K]);
+        let words = ["one", "two", "three", "four"];
+        let mut labels = [N, K, N, N];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [N, K, N, N]);
+    }
+
+    #[test]
+    fn no_blank_line_before_the_first_word() {
+        let d = Label::Delete;
+        let words = ["Um,", "hello", "there.", "Bye."];
+        let mut labels = [d, P, K, P];
+        guard(&words, &mut labels);
+        assert_eq!(apply(&words, &labels), "hello there.\n\nBye.");
+    }
+
+    #[test]
+    fn renders_paragraphs_and_lists() {
+        let words = ["Hi", "all.", "Bring", "milk", "eggs", "bread.", "Steps", "plan", "build", "ship", "Thanks."];
+        let labels = [K, K, P, B, B, B, P, N, N, N, P];
+        assert_eq!(
+            apply(&words, &labels),
+            "Hi all.\n\nBring\n- milk\n- eggs\n- bread.\n\nSteps\n1. plan\n2. build\n3. ship\n\nThanks."
+        );
+        // A list at the start, and numbering from 1 again after another break.
+        let words = ["a", "b", "c", "d", "e", "f"];
+        assert_eq!(apply(&words, &[N, N, B, B, N, N]), "1. a\n2. b\n- c\n- d\n1. e\n2. f");
+        assert_eq!(apply(&words[..2], &[B, B]), "- a\n- b");
+    }
+
+    #[test]
+    fn spoken_commands_take_no_break() {
+        let words = ["Milk,", "new", "line,", "eggs."];
+        let mut labels = [K, B, B, B];
+        guard(&words, &mut labels);
+        assert_eq!(labels, [K, K, K, K]);
+    }
+
+    #[test]
+    fn a_put_back_word_starts_the_item() {
+        let d = Label::Delete;
+        // A filler the user keeps comes back at the start of the item.
+        let words = ["Buy", "milk,", "um,", "eggs."];
+        let mut labels = [K, B, d, B];
+        keep_fillers(&words, &mut labels);
+        assert_eq!(apply(&words, &labels), "Buy\n- milk,\n- um, eggs.");
+    }
+
+    #[test]
+    fn plain_text_gets_no_structure() {
+        let words = ["Notes", "fix", "tests", "push."];
+        let mut labels = [K, B, B, P];
+        strip_breaks(&mut labels);
+        guard(&words, &mut labels);
+        assert_eq!(apply(&words, &labels), "Notes fix tests push.");
     }
 }
