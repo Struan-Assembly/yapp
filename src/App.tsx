@@ -948,16 +948,19 @@ const TIDY_HINT = "Removes false starts, repeated words and what you corrected, 
  * installed before the tidy model existed. */
 function TidyRow(props: { model: ModelStatus; checked: boolean; onChange: (v: boolean) => void }) {
   const { model } = props;
-  if (!model.installed || (model.tidyInstalled && !model.tidyUpdate)) {
-    return <ToggleRow id="tidy" title="Tidy speech" hint={TIDY_HINT} checked={props.checked} onChange={props.onChange} />;
-  }
+  const toggle = (
+    <ToggleRow id="tidy" title="Tidy speech" hint={TIDY_HINT} checked={props.checked} onChange={props.onChange} />
+  );
+  if (!model.installed) return toggle;
+  if (model.tidyInstalled && !model.tidyUpdate && !model.downloading && !model.error) return toggle;
   const speech = model.total - model.tidySize;
   const got = Math.max(0, model.downloaded - speech);
   const update = model.tidyUpdate;
-  return (
-    <div className="row">
+  const installed = model.tidyInstalled;
+  const body = (
+    <div className={`row${installed ? " nested" : ""}`}>
       <div className="text">
-        <div className="title">Tidy speech</div>
+        <div className="title">{installed ? "Tidy model update" : "Tidy speech"}</div>
         <div className="hint">
           {model.downloading
             ? `${formatMB(got)} of ${formatMB(model.tidySize)}`
@@ -978,6 +981,14 @@ function TidyRow(props: { model: ModelStatus; checked: boolean; onChange: (v: bo
         </button>
       )}
     </div>
+  );
+  return installed ? (
+    <>
+      {toggle}
+      {body}
+    </>
+  ) : (
+    body
   );
 }
 
