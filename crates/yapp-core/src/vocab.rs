@@ -131,7 +131,15 @@ pub fn propose(original: &str, corrected: &str, existing: &[Rule]) -> Vec<Rule> 
         }
     }
 
-    let mut seen: Vec<Vec<String>> = existing.iter().flat_map(|r| [key(&r.heard), key(&r.written)]).collect();
+    // A word-only row (empty heard form) replaces nothing, so it must not block a proposal.
+    let mut seen: Vec<Vec<String>> = Vec::new();
+    for r in existing {
+        let heard = key(&r.heard);
+        if !heard.is_empty() {
+            seen.push(heard);
+            seen.push(key(&r.written));
+        }
+    }
     let mut proposed = Vec::new();
     // Walk both texts; the words between two kept ones are a changed span.
     let (mut i, mut j, mut from_i, mut from_j) = (0, 0, 0, 0);
@@ -317,6 +325,14 @@ mod tests {
     #[test]
     fn proposes_a_capitals_only_fix() {
         assert_eq!(propose("push to github now", "push to GitHub now", &[]), rules(&[("github", "GitHub")]));
+    }
+
+    #[test]
+    fn proposes_a_fix_for_a_word_only_row_but_not_for_a_replacement_row() {
+        let word_only = rules(&[("", "Kubernetes")]);
+        assert_eq!(propose("run kubernetes now", "run Kubernetes now", &word_only), rules(&[("kubernetes", "Kubernetes")]));
+        let replacing = rules(&[("git hub", "Github")]);
+        assert_eq!(propose("push to github now", "push to GitHub now", &replacing), []);
     }
 
     #[test]

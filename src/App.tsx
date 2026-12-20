@@ -349,7 +349,14 @@ export function App() {
                   onTurnOn={() => openSetting("history")}
                   onError={setError}
                   rules={settings.vocabulary}
-                  onAddRule={(rule) => save({ vocabulary: [rule, ...settings.vocabulary] })}
+                  onAddRule={(rule) => {
+                    // A word-only row for the same word gives way to the new replacement rule.
+                    const word = rule.written.trim().toLowerCase();
+                    const rest = settings.vocabulary.filter(
+                      (r) => !(r.heard.trim() === "" && r.written.trim().toLowerCase() === word),
+                    );
+                    save({ vocabulary: [rule, ...rest] });
+                  }}
                 />
               </>
             )}
