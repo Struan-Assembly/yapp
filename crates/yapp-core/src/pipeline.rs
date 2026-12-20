@@ -13,7 +13,7 @@ use anyhow::Result;
 use crate::cleanup::KeyAction;
 use crate::style::{self, Style};
 use crate::tidy::Tidy;
-use crate::{audio, cleanup, numbers, snippet, vocab, Engine, SAMPLE_RATE};
+use crate::{audio, cleanup, numbers, project, snippet, vocab, Engine, SAMPLE_RATE};
 
 /// Least speech, in milliseconds, that counts as a dictation.
 const MIN_SPEECH_MS: u32 = 200;
@@ -32,6 +32,23 @@ pub struct Options<'a> {
     /// The tidy model, which removes false starts, repeats and corrected
     /// words. None skips it.
     pub tidy: Option<&'a Mutex<Tidy>>,
+    /// File and code names from the folders the user linked: they steer the
+    /// decoder and spoken names are written as in the folder. None skips it.
+    pub project: Option<&'a project::Index>,
+}
+
+/// The phrases that steer the decoder: the Vocabulary words first, then the
+/// names from the latest copy, then a few words from the linked project, each
+/// once.
+pub fn steering(rules: &[vocab::Rule], copied: &[String], project: Option<&project::Index>) -> Vec<String> {
+    let mut phrases = vocab::phrases(rules);
+    let from_project = project.map(|p| p.steering_phrases(project::STEERING)).unwrap_or_default();
+    for p in copied.iter().chain(&from_project) {
+        if !phrases.contains(p) {
+            phrases.push(p.clone());
+        }
+    }
+    phrases
 }
 
 /// What a dictation produced along the way, for the test lab. Holds text and
@@ -142,7 +159,7 @@ pub fn run_traced<E: DerefMut<Target = Engine>>(
     t: &mut Timings,
     trace: &mut Trace,
 ) -> Result<Option<String>> {
-    let phrases = vocab::phrases(opts.rules);
+    let phrases = steering(opts.rules, &[], opts.project);
     let transcribe = |speech: &[f32], t: &mut Timings| {
         let clock = Instant::now();
         let mut engine = engine()?;
@@ -230,6 +247,14 @@ pub fn shape(transcript: &str, opts: &Options, t: &mut Timings, action: &mut Opt
         None => text,
     };
     let clock = Instant::now();
+    // Project names come before vocabulary, so the user's own rules win.
+    let text = match opts.project {
+        Some(index) => {
+            let heard: Vec<&str> = opts.rules.iter().map(|r| r.heard.as_str()).collect();
+            project::apply_except(&text, index, &heard)
+        }
+        None => text,
+    };
     let text = vocab::apply_with(&text, opts.rules, opts.style != Some(Style::Plain));
     t.vocab = clock.elapsed();
     Some(text)
@@ -246,7 +271,7 @@ mod tests {
     fn run_keyed(said: &str, style: Option<Style>) -> (Option<String>, Option<KeyAction>) {
         let snippets = [snippet::Snippet { cue: "my address".into(), text: "12 high st,\nLeeds".into() }];
         let rules = [vocab::Rule { heard: "leeds".into(), written: "LEEDS".into() }];
-        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &snippets, style, tidy: None };
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &snippets, style, tidy: None, project: None };
         let mut action = None;
         let text = shape(said, &opts, &mut Timings::default(), &mut action);
         (text, action)
@@ -261,7 +286,7 @@ mod tests {
     fn a_snippet_yields_no_key_action() {
         // Even a cue that is itself a key phrase pastes the snippet only.
         let snippets = [snippet::Snippet { cue: "press enter".into(), text: "saved".into() }];
-        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &snippets, style: None, tidy: None };
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &snippets, style: None, tidy: None, project: None };
         let mut action = None;
         let text = shape("Press enter.", &opts, &mut Timings::default(), &mut action);
         assert_eq!((text.as_deref(), action), (Some("saved"), None));
@@ -287,7 +312,7 @@ mod tests {
             vocab::Rule { heard: "twenty one pilots".into(), written: "Twenty One Pilots".into() },
             vocab::Rule { heard: "q four okrs".into(), written: "Q4 OKRs".into() },
         ];
-        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &[], style: Some(Style::Sentences), tidy: None };
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &[], style: Some(Style::Sentences), tidy: None, project: None };
         let text = shape("i saw twenty one pilots, then wrote the q four okrs for twenty one teams", &opts, &mut Timings::default(), &mut None);
         assert_eq!(text.as_deref(), Some("I saw Twenty One Pilots, then wrote the Q4 OKRs for 21 teams."));
     }
@@ -295,5 +320,43 @@ mod tests {
     #[test]
     fn cue_in_longer_dictation_is_pasted_as_dictation() {
         assert_eq!(run("Send it to my address.", None).as_deref(), Some("Send it to my address."));
+    }
+
+    /// A small project: controller.rs, App.tsx and code names in them.
+    fn project_index(tag: &str) -> (std::path::PathBuf, project::Index) {
+        let root = std::env::temp_dir().join(format!("yapp-pipeline-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/controller.rs"), "fn key_after() {} fn transcribe_timed() {}").unwrap();
+        std::fs::write(root.join("src/App.tsx"), "").unwrap();
+        let index = project::scan(&root);
+        (root, index)
+    }
+
+    #[test]
+    fn every_style_writes_project_names() {
+        let (root, index) = project_index("styles");
+        let said = "Open controller dot rs and app dot tsx, then call key underscore after from transcribe timed.";
+        for (style, want) in [
+            (None, "Open controller.rs and App.tsx, then call key_after from transcribe_timed."),
+            (Some(Style::Sentences), "Open controller.rs and App.tsx, then call key_after from transcribe_timed."),
+            (Some(Style::Casual), "Open controller.rs and App.tsx, then call key_after from transcribe_timed"),
+            (Some(Style::Plain), "open controller.rs and App.tsx then call key_after from transcribe_timed"),
+        ] {
+            let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &[], style, tidy: None, project: Some(&index) };
+            assert_eq!(shape(said, &opts, &mut Timings::default(), &mut None).as_deref(), Some(want), "{style:?}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn vocabulary_wins_over_project_names_and_snippets_skip_them() {
+        let (root, index) = project_index("vocab");
+        let rules = [vocab::Rule { heard: "transcribe timed".into(), written: "TranscribeTimed".into() }];
+        let snippets = [snippet::Snippet { cue: "controller dot rs".into(), text: "saved text".into() }];
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &snippets, style: None, tidy: None, project: Some(&index) };
+        let shaped = |said: &str| shape(said, &opts, &mut Timings::default(), &mut None);
+        assert_eq!(shaped("Call transcribe timed in controller dot rs.").as_deref(), Some("Call TranscribeTimed in controller.rs."));
+        assert_eq!(shaped("Controller dot rs.").as_deref(), Some("saved text"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

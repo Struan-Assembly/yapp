@@ -21,7 +21,7 @@ use anyhow::Result;
 
 use crate::file::{self, MAX_CHUNK_SECS};
 use crate::pipeline::{self, Options, Timings, Trace};
-use crate::{audio, snippet, vocab, Engine, SAMPLE_RATE};
+use crate::{audio, project, snippet, vocab, Engine, SAMPLE_RATE};
 
 /// Least speech, in milliseconds, in a chunk worth sending to the model.
 const MIN_SPEECH_MS: u32 = 200;
@@ -244,10 +244,21 @@ pub fn join(texts: &[String]) -> String {
 /// from the paste path runs: no snippet is expanded, no cleanup, style or tidy,
 /// and no key is pressed, since the words may still change.
 pub fn shape_preview(preview: &Preview, rules: &[vocab::Rule]) -> Preview {
-    Preview {
-        settled: vocab::apply_with(&preview.settled, rules, true),
-        tail: vocab::apply_with(&preview.tail, rules, true),
-    }
+    shape_preview_with(preview, rules, None)
+}
+
+/// [`shape_preview`] that also writes spoken file and code names from the
+/// linked `project`, as the pasted text will have them.
+pub fn shape_preview_with(preview: &Preview, rules: &[vocab::Rule], project: Option<&project::Index>) -> Preview {
+    let shape = |text: &str| {
+        let heard: Vec<&str> = rules.iter().map(|r| r.heard.as_str()).collect();
+        let text = match project {
+            Some(index) => project::apply_except(text, index, &heard),
+            None => text.to_string(),
+        };
+        vocab::apply_with(&text, rules, true)
+    };
+    Preview { settled: shape(&preview.settled), tail: shape(&preview.tail) }
 }
 
 /// A transcribe function for [`Live`] that takes the engine through `engine`
@@ -297,7 +308,7 @@ mod tests {
     }
 
     fn opts() -> Options<'static> {
-        Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &[], style: None, tidy: None }
+        Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &[], style: None, tidy: None, project: None }
     }
 
     /// Feeds `recorded` to a live dictation the way the recorder grows,

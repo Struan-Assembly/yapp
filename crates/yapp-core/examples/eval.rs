@@ -98,7 +98,7 @@ fn main() -> anyhow::Result<()> {
             .map(|p| yapp_core::vocab::Rule { heard: String::new(), written: p })
             .collect();
         phrase_count += steer.len();
-        let opts = |tidy| Options { remove_fillers: true, spoken_commands: true, rules: &steer, snippets: &[], style: Some(Style::Sentences), tidy };
+        let opts = |tidy| Options { remove_fillers: true, spoken_commands: true, rules: &steer, snippets: &[], style: Some(Style::Sentences), tidy, project: None };
         let mut trace = Trace::default();
         let mut t = Timings::default();
         pipeline::run_traced(&samples, rate, &opts(None), || Ok(&mut engine), &mut t, &mut trace)?;

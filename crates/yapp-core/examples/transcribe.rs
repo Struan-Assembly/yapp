@@ -1,28 +1,31 @@
 //! Transcribes a WAV file:
-//! `cargo run --release --example transcribe -- <model dir> <file.wav> [--word W]... [--words FILE] [--bonus S:N:C,...] [heard=written...]`
+//! `cargo run --release --example transcribe -- <model dir> <file.wav> [--word W]... [--words FILE] [--bonus S:N:C,...] [--project DIR] [heard=written...]`
 //!
 //! Each `heard=written` is a vocabulary rule; with rules it also prints the
 //! corrected text. `--word` (or `--words`, one per line) gives words that steer
 //! the decoder, as Vocabulary written forms do in the app; with words it
 //! prints the transcript without them, then with them. `--bonus start:next:cost[,...]`
 //! changes the boost, for measuring it, with one transcript per pair.
+//! `--project DIR` links a code folder as the app would: its words steer the
+//! decoder and the text is shaped in each style with and without it.
 
 use std::time::Instant;
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let (mut pos, mut words, mut bonus) = (Vec::new(), Vec::new(), None);
+    let (mut pos, mut words, mut bonus, mut project) = (Vec::new(), Vec::new(), None, None);
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or_else(|| anyhow::anyhow!("{a} needs a value"));
         match a.as_str() {
             "--word" => words.push(value()?),
             "--words" => words.extend(std::fs::read_to_string(value()?)?.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from)),
             "--bonus" => bonus = Some(value()?),
+            "--project" => project = Some(value()?),
             _ => pos.push(a),
         }
     }
     if pos.len() < 2 {
-        anyhow::bail!("usage: transcribe <model dir> <file.wav> [--word W]... [--words FILE] [--bonus S:N:C,...] [heard=written...]");
+        anyhow::bail!("usage: transcribe <model dir> <file.wav> [--word W]... [--words FILE] [--bonus S:N:C,...] [--project DIR] [heard=written...]");
     }
     let rules = pos[2..]
         .iter()
@@ -70,6 +73,24 @@ fn main() -> anyhow::Result<()> {
     }
     let (cleaned, action) = yapp_core::cleanup::clean_with_action(&text, true, true);
     println!("cleaned: {cleaned:?}, key: {action:?}");
+    if let Some(dir) = project {
+        use yapp_core::{pipeline, project, style::Style};
+        let clock = Instant::now();
+        let index = project::scan(dir.as_ref());
+        println!("project: {} files, {} code names, scanned in {}", index.file_count(), index.ident_count(), pipeline::ms(clock.elapsed()));
+        println!("project steering: {}", index.steering_phrases(project::STEERING).join(", "));
+        let phrases = pipeline::steering(&rules, &[], Some(&index));
+        let mut t = pipeline::Timings::default();
+        let steered = engine.transcribe_timed(&audio, &phrases, &mut t)?;
+        println!("steered by {} phrases: {steered}", phrases.len());
+        for style in [None, Some(Style::Sentences), Some(Style::Casual), Some(Style::Plain)] {
+            for (label, p) in [("without project", None), ("with project", Some(&index))] {
+                let opts = pipeline::Options { remove_fillers: true, spoken_commands: true, rules: &rules, snippets: &[], style, tidy: None, project: p };
+                let shaped = pipeline::shape(if p.is_some() { &steered } else { &text }, &opts, &mut t, &mut None);
+                println!("{style:?} {label}: {}", shaped.unwrap_or_default());
+            }
+        }
+    }
     if !rules.is_empty() {
         println!("with vocabulary: {}", yapp_core::vocab::apply(&text, &rules));
     }

@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
     println!("{:<28} {:>6} {:>7}  output", "clip", "WER", "speech");
     for (id, info) in lab::list(root) {
         let Some(expected) = info.expected.clone() else { continue };
-        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &[], style: info.style, tidy: tidy.as_ref() };
+        let opts = Options { remove_fillers: true, spoken_commands: true, rules: &[], snippets: &[], style: info.style, tidy: tidy.as_ref(), project: None };
         let (output, t) = lab::rerun(&root.join(&id), &opts, || Ok(&mut engine))?;
         let (e, w) = yapp_core::score::errors(&expected, output.as_deref().unwrap_or(""));
         let shown = output.as_deref().unwrap_or("(no speech)");

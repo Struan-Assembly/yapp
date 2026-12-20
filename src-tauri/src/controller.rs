@@ -600,13 +600,8 @@ impl Controller {
     /// The phrases that steer the decoder: the Vocabulary words, then the
     /// names in the latest copy.
     fn steering(&self, rules: &[yapp_core::vocab::Rule]) -> Vec<String> {
-        let mut phrases = yapp_core::vocab::phrases(rules);
-        for p in self.copied.lock().unwrap().phrases() {
-            if !phrases.contains(p) {
-                phrases.push(p.clone());
-            }
-        }
-        phrases
+        let copied = self.copied.lock().unwrap().phrases().to_vec();
+        pipeline::steering(rules, &copied, None)
     }
 
     /// Stops the background transcription. A chunk in progress finishes on its
@@ -681,6 +676,7 @@ impl Controller {
                 snippets: &snippets,
                 style,
                 tidy: tidy.as_deref(),
+                project: None,
             };
             // Release to here: the tail, stopping the recorder, the phase change and the thread start.
             let begun = released.elapsed();
@@ -828,6 +824,7 @@ impl Controller {
                 snippets: &[],
                 style: clip.info.style,
                 tidy: tidy.as_deref(),
+                project: None,
             };
             let (output, _) = yapp_core::lab::rerun(&lab::dir(&data, &clip.id)?, &opts, || self.loaded_engine())?;
             let (errors, words) = yapp_core::score::errors(&expected, output.as_deref().unwrap_or(""));

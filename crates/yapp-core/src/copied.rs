@@ -59,7 +59,7 @@ const NOT_NAMES: [&str; 22] = [
 /// "Install" is one of these, so steering would only recase a said word.
 static COMMON: &str = include_str!("common_words.txt");
 
-fn common(word: &str) -> bool {
+pub(crate) fn common(word: &str) -> bool {
     static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
     SET.get_or_init(|| COMMON.lines().collect()).contains(word.to_lowercase().as_str())
 }
