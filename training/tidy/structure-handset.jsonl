@@ -1,0 +1,50 @@
+{"in": "I have three things for today. Check the logs. Also, update the docs. And finally, email Sam.", "out": "I have three things for today.\n- Check the logs.\n- Update the docs.\n- Email Sam."}
+{"in": "Shopping list. Milk. Eggs. Bread. Coffee.", "out": "Shopping list.\n- Milk.\n- Eggs.\n- Bread.\n- Coffee."}
+{"in": "Okay, here is what is left before the launch. Fix the login bug. Next, write the release notes. Then, ping Priya for a review.", "out": "Okay, here is what is left before the launch.\n- Fix the login bug.\n- Write the release notes.\n- Ping Priya for a review."}
+{"in": "We need to do two things. Um, call the vendor. Also, uh, book the room.", "out": "We need to do two things.\n- Call the vendor.\n- Book the room."}
+{"in": "A few things for the trip. Pack the charger. Also, print the tickets. And finally, tell the neighbor.", "out": "A few things for the trip.\n- Pack the charger.\n- Print the tickets.\n- Tell the neighbor."}
+{"in": "The plan for Monday. Send the invoice to Alex, sorry, to Jordan. Also, back up the database.", "out": "The plan for Monday.\n- Send the invoice to Jordan.\n- Back up the database."}
+{"in": "Things to do. Call Sam on Tuesday, no wait, Thursday. Also, renew the domain. And finally, order the, the laptops.", "out": "Things to do.\n- Call Sam on Thursday.\n- Renew the domain.\n- Order the laptops."}
+{"in": "Here is the list. Clean up the logs. Next, test the build again. Then, close the old tickets. And finally, go home.", "out": "Here is the list.\n- Clean up the logs.\n- Test the build again.\n- Close the old tickets.\n- Go home."}
+{"in": "Groceries. Apples. Rice. Um, butter.", "out": "Groceries.\n- Apples.\n- Rice.\n- Butter."}
+{"in": "I need you to do two things. Review the pull request. And, uh, merge it after lunch.", "out": "I need you to do two things.\n- Review the pull request.\n- Merge it after lunch."}
+{"in": "For the party we need a few things. Balloons. Also, a cake. And finally, music.", "out": "For the party we need a few things.\n- Balloons.\n- A cake.\n- Music."}
+{"in": "Reminders. Pay the rent. Call the dentist. Water the plants.", "out": "Reminders.\n- Pay the rent.\n- Call the dentist.\n- Water the plants."}
+{"in": "To deploy, follow these steps. First, build the app. Second, run the tests. Third, push to main.", "out": "To deploy, follow these steps.\n1. Build the app.\n2. Run the tests.\n3. Push to main."}
+{"in": "Step one, open the settings. Step two, turn on the overlay. Step three, close the window.", "out": "1. Open the settings.\n2. Turn on the overlay.\n3. Close the window."}
+{"in": "First, um, check the cable. Second, restart the router.", "out": "1. Check the cable.\n2. Restart the router."}
+{"in": "Here are the steps. Number one, mix the flour and the eggs. Number two, let it rest. Number three, bake it for 20 minutes.", "out": "Here are the steps.\n1. Mix the flour and the eggs.\n2. Let it rest.\n3. Bake it for 20 minutes."}
+{"in": "The plan has three steps. First, email Sam on Tuesday, no wait, Wednesday. Second, book the big room. Finally, send the agenda.", "out": "The plan has three steps.\n1. Email Sam on Wednesday.\n2. Book the big room.\n3. Send the agenda."}
+{"in": "Firstly, we pick a date. Secondly, we invite everyone. Thirdly, we order the food.", "out": "1. We pick a date.\n2. We invite everyone.\n3. We order the food."}
+{"in": "Okay, here is the process. First, copy the file. Second, rename the, the folder. Third, restart the app. Fourth, check the logs.", "out": "Okay, here is the process.\n1. Copy the file.\n2. Rename the folder.\n3. Restart the app.\n4. Check the logs."}
+{"in": "Here is how to set it up. First, download the model. Second, pick your shortcut.", "out": "Here is how to set it up.\n1. Download the model.\n2. Pick your shortcut."}
+{"in": "First, I think, first, open the lid. Second, press the green button. Last, wait for the tone.", "out": "1. Open the lid.\n2. Press the green button.\n3. Wait for the tone."}
+{"in": "Step one, uh, unplug it. Step two, wait 30 seconds. Step three, plug it back in. Step four, hold the power button.", "out": "1. Unplug it.\n2. Wait 30 seconds.\n3. Plug it back in.\n4. Hold the power button."}
+{"in": "Steps for the release. First, tag the commit. Second, run the build, no wait, run the tests. Third, publish the draft.", "out": "Steps for the release.\n1. Tag the commit.\n2. Run the tests.\n3. Publish the draft."}
+{"in": "Hi Sam. The budget review went well. We are about 10 percent under plan. Thanks, Alex.", "out": "Hi Sam.\n\nThe budget review went well. We are about 10 percent under plan.\n\nThanks, Alex."}
+{"in": "Hello everyone. The release is blocked on one bug. It only happens on the old laptops. On the hiring side, we met 5 candidates this week. Priya liked two of them. Talk soon.", "out": "Hello everyone.\n\nThe release is blocked on one bug. It only happens on the old laptops.\n\nOn the hiring side, we met 5 candidates this week. Priya liked two of them.\n\nTalk soon."}
+{"in": "Hey team. The new office opens next month. The desks arrive on Friday. Separately, the customer called again about the invoice. They say the total is wrong.", "out": "Hey team.\n\nThe new office opens next month. The desks arrive on Friday.\n\nSeparately, the customer called again about the invoice. They say the total is wrong."}
+{"in": "Good morning. Um, the server went down last night. Marta restarted it at 6. The second thing is the budget. We are over by 3 percent.", "out": "Good morning.\n\nThe server went down last night. Marta restarted it at 6.\n\nThe second thing is the budget. We are over by 3 percent."}
+{"in": "Hi Jordan. I finished the first draft of the report. It is about 12 pages long. I would like your feedback by Wednesday. Best, Sam.", "out": "Hi Jordan.\n\nI finished the first draft of the report. It is about 12 pages long. I would like your feedback by Wednesday.\n\nBest, Sam."}
+{"in": "Thanks for the call today. We agreed on the price. Tom will send the contract on Monday, no wait, Tuesday. Next, the delivery. It should arrive by the end of the month.", "out": "Thanks for the call today. We agreed on the price. Tom will send the contract on Tuesday.\n\nNext, the delivery. It should arrive by the end of the month."}
+{"in": "Hi Priya. The meeting moved to Thursday. Please bring the slides. Let me know if that works.", "out": "Hi Priya.\n\nThe meeting moved to Thursday. Please bring the slides.\n\nLet me know if that works."}
+{"in": "Hello Chen. I tried the new build this morning. It is much faster. The one thing is the, the battery. It drains quickly. Thanks.", "out": "Hello Chen.\n\nI tried the new build this morning. It is much faster.\n\nThe one thing is the battery. It drains quickly.\n\nThanks."}
+{"in": "Hi Sam. I have three things for today. Check the logs. Also, update the docs. And finally, email Priya. Thanks.", "out": "Hi Sam.\n\nI have three things for today.\n- Check the logs.\n- Update the docs.\n- Email Priya.\n\nThanks."}
+{"in": "Hey team. Here are the steps. First, build the app. Second, run the tests. Talk soon.", "out": "Hey team.\n\nHere are the steps.\n1. Build the app.\n2. Run the tests.\n\nTalk soon."}
+{"in": "The server is fixed. Here is what is left. Update the docs. Also, close the old tickets. Let me know if you have questions.", "out": "The server is fixed.\n\nHere is what is left.\n- Update the docs.\n- Close the old tickets.\n\nLet me know if you have questions."}
+{"in": "The first time I saw the second draft, I thought it was fine.", "out": "The first time I saw the second draft, I thought it was fine."}
+{"in": "One of the two options is much cheaper.", "out": "One of the two options is much cheaper."}
+{"in": "I came in second in the first race.", "out": "I came in second in the first race."}
+{"in": "First, let me say thank you for all the help.", "out": "First, let me say thank you for all the help."}
+{"in": "Step one of the plan was easy, but step two took all week.", "out": "Step one of the plan was easy, but step two took all week."}
+{"in": "We need milk, eggs, and bread from the store.", "out": "We need milk, eggs, and bread from the store."}
+{"in": "Finally, I got the call back from Marta.", "out": "Finally, I got the call back from Marta."}
+{"in": "Also, can you check the logs?", "out": "Also, can you check the logs?"}
+{"in": "There are three things I like about it, the price, the speed, and the battery.", "out": "There are three things I like about it, the price, the speed, and the battery."}
+{"in": "Number one on my list is sleep. Um, number two is coffee.", "out": "Number one on my list is sleep. Number two is coffee."}
+{"in": "We went to the third floor, then the second, and then back down. Then Alex said it was the fourth time this month.", "out": "We went to the third floor, then the second, and then back down. Then Alex said it was the fourth time this month."}
+{"in": "I think the first half was good and the last half was long. Both of the two teams said the other one was late.", "out": "I think the first half was good and the last half was long. Both of the two teams said the other one was late."}
+{"in": "Please read the first paragraph and the last one, uh, before Friday.", "out": "Please read the first paragraph and the last one before Friday."}
+{"in": "My first guess was Tuesday, no wait, Thursday, but the second invite says Friday.", "out": "My first guess was Thursday, but the second invite says Friday."}
+{"in": "Next week is busy, and the week after that is worse.", "out": "Next week is busy, and the week after that is worse."}
+{"in": "Send it to Alex, sorry, to Jordan, and call me later.", "out": "Send it to Jordan, and call me later."}

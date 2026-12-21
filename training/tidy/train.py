@@ -1,6 +1,9 @@
 # Trains the cleanup tagger: one label per input word (delete, or keep with a
 # punctuation and case fix), predicted on the word's first sub-token.
 #
+# Reports word_acc, delete_precision, delete_recall, break_precision,
+# break_recall and exact clean text.
+#
 # usage: train.py <data.jsonl> <out dir> [base model] [epochs]
 import json, sys, random
 
@@ -11,6 +14,7 @@ from transformers import (AutoTokenizer, AutoModelForTokenClassification, Traine
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from gen import LABELS, apply
+from metrics import score
 
 data, out = sys.argv[1], sys.argv[2]
 base = sys.argv[3] if len(sys.argv) > 3 else "microsoft/deberta-v3-small"
@@ -52,15 +56,7 @@ model = AutoModelForTokenClassification.from_pretrained(
 
 
 def metrics(p):
-    pred = p.predictions.argmax(-1)
-    lab = p.label_ids
-    m = lab != -100
-    acc = (pred[m] == lab[m]).mean()
-    d = L2I["D"]
-    tp = ((pred == d) & (lab == d) & m).sum()
-    fp = ((pred == d) & (lab != d) & m).sum()
-    fn = ((pred != d) & (lab == d) & m).sum()
-    return {"word_acc": acc, "delete_precision": tp / max(tp + fp, 1), "delete_recall": tp / max(tp + fn, 1)}
+    return score(p.predictions.argmax(-1), p.label_ids, LABELS)
 
 
 args = TrainingArguments(

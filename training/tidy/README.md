@@ -2,15 +2,37 @@
 
 Builds the model at https://huggingface.co/struan-assembly/yapp-tidy. Needs a CUDA machine (trained on an NVIDIA DGX Spark).
 
-1. `gen.py data/train.jsonl 250000 <seed>` makes rule-based examples from SODA.
-2. `llmgen.py data/llm.jsonl <calls> 3 qwen3.8:27b` makes examples with a local Ollama model. Hold some out for testing.
-3. `train.py data/mix.jsonl runs/vN answerdotai/ModernBERT-base 2` fine-tunes in fp32. DeBERTa-v3 diverged on this setup.
-4. `export.py runs/vN/model out/vN` writes the ONNX model with 8-bit block weights. Plain dynamic int8 loses too much accuracy.
-5. `cargo run --release -p yapp-core --example tidy -- out/vN training/tidy/handset.jsonl` scores it.
+Tidy v3 keeps the v2 job (delete fillers, repeats and false starts; fix punctuation and capitals) and adds structure. Each kept word has a label `K|<punct>|<case>|<break>`, with `break` one of `none`, `para` (a blank line before it), `bullet` (`- `) or `num` (`1. `, `2. `, counting from 1 again after any other break). The label space is 61 labels. The app reads the labels from the model's `config.json` and still runs v2 models (3-part labels) unchanged, so nothing in the app changes when the new model is published.
 
-To publish, upload `tagger.onnx`, `tokenizer.json`, `config.json` and a new `manifest.json` (file sizes and SHA-256) to the repo root. Yapp picks up the change on its next start. No Yapp release is needed.
+Labeling rules, the same in every generator (see the top of `gen.py`):
+- A numbered list is two or more items, each opened by a spoken cue at a sentence start ("First,", "Step one,", "Number two,", "Finally,"). The cue words are deleted; the item's first word takes `num`.
+- A bullet list is two or more sentences after an intro or after cues like "Also," "Next," "And finally,". The cues are deleted; each item's first word takes `bullet`.
+- A paragraph break goes on the first word of a block after a topic shift (greeting, body, sign-off), never on the first kept word, and never on a list item.
+- Prose that only mentions "first", "second", "one of the two" or a lone cue gets no break at all.
 
-Test sets:
+## Training on the DGX Spark (Tidy v3)
+
+Run from the repo root. Put data, models and runs under `~/.cache/yapp-work/`, not `/tmp`. Start with `python3 training/tidy/selfcheck.py` (no GPU, no downloads): it checks the generators, the aligner and both test sets before you spend GPU time.
+
+1. Rule-based data, with 30% structure: `python3 training/tidy/gen.py data/train.jsonl 250000 1 0.3` (uses SODA for the prose). Structure only, no download: `... gen.py data/structure.jsonl 60000 2 1`.
+2. LLM data with a local Ollama model, run once per model so the structural kinds are covered: `python3 training/tidy/llmgen.py data/llm.jsonl <calls> 3 qwen3.8:27b`. `llmgen.py` drops any example that adds, reorders or rewrites a word, or whose layout the labels cannot write.
+3. Mix and train: `cat data/train.jsonl data/structure.jsonl data/llm.jsonl > data/mix.jsonl`, then `python3 training/tidy/train.py data/mix.jsonl runs/v3 answerdotai/ModernBERT-base 2`. fp32; DeBERTa-v3 diverged on this setup. It prints `word_acc`, `delete_precision`, `delete_recall`, `break_precision`, `break_recall` and `exact clean text`. A wrong break kind counts as wrong for both break scores.
+4. Export: `python3 training/tidy/export.py runs/v3/model out/v3` writes the ONNX model with 8-bit block weights (plain dynamic int8 loses too much accuracy).
+5. Score the exported model on both hand-written sets:
+   - `cargo run --release -p yapp-core --example tidy -- out/v3 training/tidy/handset.jsonl`
+   - `cargo run --release -p yapp-core --example tidy -- out/v3 training/tidy/structure-handset.jsonl`
+
+   Each prints every miss (got and want, with `\n` visible), then break precision and recall, exact-match count and timing. Prefer high break precision: a wrong break changes the whole layout. Do not publish if `handset.jsonl` is worse than the model in use.
+
+## Publishing
+
+Upload `tagger.onnx`, `tokenizer.json`, `config.json` and a new `manifest.json` (file sizes and SHA-256) to the repo root of struan-assembly/yapp-tidy. Yapp picks up the change on its next start. No Yapp release is needed. Sizes in `manifest.json` must match the uploaded files. Until then the app keeps using the v2 model.
+
+## Test sets
+
 - `handset.jsonl`: written by hand, never trained on.
+- `structure-handset.jsonl`: written by hand, never trained on. 50 cases: bullet lists, numbered lists, multi-paragraph messages, lists inside messages, lists with a correction inside an item, and prose that must stay unchanged. Rows are `{"in", "out"}` with `\n` in `out`.
 - `llm-handset.jsonl`: held-out LLM examples.
 - `laptop.jsonl`: cases from a real laptop test.
+
+Keep any generated or LLM data out of these files, and never train on them.
