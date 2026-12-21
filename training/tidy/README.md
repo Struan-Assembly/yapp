@@ -12,9 +12,19 @@ Labeling rules, the same in every generator (see the top of `gen.py`):
 
 ## Training on the DGX Spark (Tidy v3)
 
+The short way, from the repo root on the Spark:
+
+```
+git pull
+bash training/tidy/spark.sh train     # self-check, data, fine-tune, export, score v3 and the live v2 model
+bash training/tidy/spark.sh publish   # manifest.json, model card with the scores, one upload
+```
+
+`train` works in `~/.cache/yapp-work/tidy-v3`, keeps generated data between runs, and ends with a table of v3 against v2 on all four test sets (misses in `scores/`). `publish` refuses when `handset.jsonl` scores below the live model (`FORCE=1` overrides), and needs a Hugging Face login with write access. The top of `spark.sh` lists its settings (Python, row counts, Ollama model, base model, epochs). The steps it runs are below.
+
 Run from the repo root. Put data, models and runs under `~/.cache/yapp-work/`, not `/tmp`. Start with `python3 training/tidy/selfcheck.py` (no GPU, no downloads): it checks the generators, the aligner and both test sets before you spend GPU time.
 
-1. Rule-based data, with 30% structure: `python3 training/tidy/gen.py data/train.jsonl 250000 1 0.3` (uses SODA for the prose). Structure only, no download: `... gen.py data/structure.jsonl 60000 2 1`.
+1. Rule-based data, with 30% structure: `python3 training/tidy/gen.py data/train.jsonl 500000 1 0.3` (uses SODA for the prose). Structure only, no download: `... gen.py data/structure.jsonl 60000 2 1`.
 2. LLM data with a local Ollama model, run once per model so the structural kinds are covered: `python3 training/tidy/llmgen.py data/llm.jsonl <calls> 3 qwen3.8:27b`. `llmgen.py` drops any example that adds, reorders or rewrites a word, or whose layout the labels cannot write.
 3. Mix and train: `cat data/train.jsonl data/structure.jsonl data/llm.jsonl > data/mix.jsonl`, then `python3 training/tidy/train.py data/mix.jsonl runs/v3 answerdotai/ModernBERT-base 2`. fp32; DeBERTa-v3 diverged on this setup. It prints `word_acc`, `delete_precision`, `delete_recall`, `break_precision`, `break_recall` and `exact clean text`. A wrong break kind counts as wrong for both break scores.
 4. Export: `python3 training/tidy/export.py runs/v3/model out/v3` writes the ONNX model with 8-bit block weights (plain dynamic int8 loses too much accuracy).
