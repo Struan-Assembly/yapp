@@ -5,6 +5,9 @@
 #   bash training/tidy/spark.sh train     # data, fine-tune, export, score v3 and v2
 #   bash training/tidy/spark.sh publish   # manifest, model card, one upload
 #
+# train is build (Python and the GPU only) then score (needs Rust). To run
+# from another machine, with only build on the Spark, use remote.sh.
+#
 # Settings (environment, all optional):
 #   PY          Python with torch, transformers, datasets, onnx, onnxruntime,
 #               huggingface_hub (default python3)
@@ -60,7 +63,7 @@ table() { # scores table comparing v3 with the live v2 model
     done
 }
 
-train() {
+build() {
     mkdir -p "$WORK/data" "$WORK/scores"
     cd "$ROOT"
 
@@ -77,7 +80,9 @@ train() {
         "$PY" "$T/llmgen.py" "$WORK/data/llm.jsonl" "${LLM_CALLS:-400}" 3 "${LLM_MODEL:-qwen3.8:27b}"
     fi
     cat "$WORK/data/train.jsonl" "$WORK/data/structure.jsonl" "$WORK/data/llm.jsonl" >"$WORK/data/mix.jsonl"
-    echo "training rows: $(wc -l <"$WORK/data/mix.jsonl")"
+    wc -l <"$WORK/data/mix.jsonl" >"$WORK/rows.txt"
+    printf 'BASE=%q\nEPOCHS=%q\n' "${BASE:-answerdotai/ModernBERT-base}" "${EPOCHS:-2}" >"$WORK/build.env"
+    echo "training rows: $(cat "$WORK/rows.txt")"
 
     say "fine-tune"
     "$PY" "$T/train.py" "$WORK/data/mix.jsonl" "$WORK/run" "${BASE:-answerdotai/ModernBERT-base}" "${EPOCHS:-2}" | tee "$WORK/train.log"
@@ -85,7 +90,11 @@ train() {
     say "export"
     rm -rf "$WORK/v3"
     "$PY" "$T/export.py" "$WORK/run/model" "$WORK/v3"
+}
 
+score_all() {
+    mkdir -p "$WORK/scores"
+    cd "$ROOT"
     say "live v2 model for comparison"
     mkdir -p "$WORK/v2"
     for f in tagger.onnx tokenizer.json config.json; do
@@ -100,8 +109,12 @@ train() {
 }
 
 card() { # model card for the repo root, with this run's scores
-    local rows ms
-    rows=$(wc -l <"$WORK/data/mix.jsonl")
+    local rows ms cpu
+    rows=$(cat "$WORK/rows.txt")
+    # The settings the model was built with, which may have been on another machine.
+    [ -s "$WORK/build.env" ] && . "$WORK/build.env"
+    cpu=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //' || true)
+    [ -n "$cpu" ] || cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown)
     read -r _ _ ms _ _ < <(summary "$WORK/scores/v3-handset.txt")
     cat <<EOF
 ---
@@ -142,7 +155,7 @@ A line counts as right only when the output matches the expected text exactly. v
 
 $(table)
 
-Average time per dictation on the training machine's CPU (NVIDIA DGX Spark): $ms ms.
+Average time per dictation on the scoring machine's CPU ($cpu): $ms ms.
 
 ## Limits
 
@@ -202,7 +215,9 @@ EOF
 }
 
 case "${1:-}" in
-    train) train ;;
+    train) build; score_all ;;
+    build) build ;;
+    score) score_all ;;
     publish) publish ;;
-    *) sed -n '2,8p' "$0"; exit 1 ;;
+    *) sed -n '2,11p' "$0"; exit 1 ;;
 esac

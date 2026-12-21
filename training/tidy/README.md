@@ -12,7 +12,15 @@ Labeling rules, the same in every generator (see the top of `gen.py`):
 
 ## Training on the DGX Spark (Tidy v3)
 
-The short way, from the repo root on the Spark:
+The short way, from the repo root on this machine, with the Spark (`apollo`) doing the GPU work and the scoring and upload done here:
+
+```
+bash training/tidy/remote.sh train     # copy scripts, build on the Spark in tmux, fetch the model, score here
+bash training/tidy/remote.sh fetch     # only if the connection dropped: wait for the build, fetch, score
+bash training/tidy/remote.sh publish   # manifest.json, model card with the scores, one upload from here
+```
+
+Or everything on the Spark, from the repo root there:
 
 ```
 git pull
